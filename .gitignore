@@ -1,0 +1,19 @@
+# Build output
+target/
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+.cursor/cache/
+.cursor/history/
+.cursor/tmp/
+
+# Local config and data (never commit credentials or mail)
+account.properties
+*.mv.db
+*.trace.db
+
+# OS
+.DS_Store
+Thumbs.db
