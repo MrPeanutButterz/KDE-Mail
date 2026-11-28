@@ -21,6 +21,7 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.scene.paint.Color;
 import javafx.scene.web.WebEngine;
 import javafx.scene.web.WebView;
 import javafx.stage.FileChooser;
@@ -75,6 +76,8 @@ final class ReaderPane {
     private CachedMessage current;
     private ParsedMessage parsed;
     private String currentPage = "";
+    private boolean dark;
+    private boolean remoteImagesShown;
 
     ReaderPane(MailService service, HostServices host) {
         this.service = service;
@@ -145,7 +148,7 @@ final class ReaderPane {
         attachments.getChildren().clear();
         show(attachments, false);
         show(imagesBanner, false);
-        load("<p style=\"color:#9a9fa8;font:13px sans-serif\">Loading…</p>");
+        load(note("Loading…"));
 
         String sender = Addresses.email(m.from());
         service.content(folder, m.uid())
@@ -155,8 +158,7 @@ final class ReaderPane {
                         return; // the user moved on
                     }
                     if (err != null) {
-                        load("<p style=\"font:13px sans-serif\">Couldn't load this message: "
-                                + org.jsoup.nodes.Entities.escape(reason(err)) + "</p>");
+                        load(note("Couldn't load this message: " + reason(err)));
                         return;
                     }
                     parsed = loaded.message();
@@ -173,7 +175,8 @@ final class ReaderPane {
         if (parsed == null) {
             return;
         }
-        HtmlSanitizer.Result r = HtmlSanitizer.render(parsed, allowRemoteImages);
+        remoteImagesShown = allowRemoteImages;
+        HtmlSanitizer.Result r = HtmlSanitizer.render(parsed, allowRemoteImages, dark);
         int blocked = r.blockedImages();
         if (blocked > 0) {
             imagesNote.setText(blocked == 1 ? "1 remote image blocked" : blocked + " remote images blocked");
@@ -183,6 +186,25 @@ final class ReaderPane {
         }
         show(imagesBanner, blocked > 0);
         load(r.page());
+    }
+
+    /** Switches the message view between light and dark, re-rendering what's open. */
+    void setDark(boolean dark) {
+        this.dark = dark;
+        web.setPageFill(dark ? Color.web("#17181b") : Color.WHITE);
+        if (parsed != null) {
+            render(remoteImagesShown);
+        } else if (current == null) {
+            load("");
+        }
+    }
+
+    /** A short grey line, like "Loading…", in the current theme. */
+    private String note(String text) {
+        String bg = dark ? "#17181b" : "#ffffff";
+        String fg = dark ? "#6f737b" : "#9a9fa8";
+        return "<html><body style=\"margin:0;background:" + bg + "\"><p style=\"color:" + fg
+                + ";font:13px sans-serif\">" + org.jsoup.nodes.Entities.escape(text) + "</p></body></html>";
     }
 
     private void load(String page) {

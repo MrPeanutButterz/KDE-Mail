@@ -2,6 +2,7 @@ package com.kdemail.ui;
 
 import atlantafx.base.theme.PrimerLight;
 import com.kdemail.app.MailService;
+import com.kdemail.app.Settings;
 import com.kdemail.config.AccountConfig;
 import com.kdemail.mail.IdleWatcher;
 import com.kdemail.mail.ImapMailSource;
@@ -45,12 +46,13 @@ public final class MailApp extends Application {
 
         service = new MailService(account.email(), new ImapMailSource(account), repository,
                 MessageCache.openDefault());
-        window = new MainWindow(service, getHostServices());
+        window = new MainWindow(service, getHostServices(), Settings.loadDefault());
 
         Scene scene = new Scene(window.root(), 1200, 760);
         scene.getStylesheets().add(
                 Objects.requireNonNull(MailApp.class.getResource("linear.css")).toExternalForm());
         window.installShortcuts(scene);
+        window.initTheme(scene);
 
         stage.setTitle("KDE Mail");
         stage.setMinWidth(820);

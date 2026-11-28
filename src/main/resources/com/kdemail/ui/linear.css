@@ -1,6 +1,8 @@
 /*
  * Linear-inspired look: grey app background, white content card, dense lists,
- * quiet secondary text, one accent colour for selection. Light theme for now.
+ * quiet secondary text, one accent colour for selection.
+ *
+ * Every colour is a variable on .root; the dark theme (.root.dark) only redefines them.
  */
 
 .root {
@@ -18,6 +20,34 @@
     -kd-selected: #e3e5eb;
     -kd-accent: #5e6ad2;
     -kd-accent-soft: #eef0fc;
+    -kd-soft-bg: #f7f8fa;
+    -kd-chip: #f4f5f8;
+    -kd-ok: #26a269;
+    -kd-warn: #b42318;
+    -kd-pending: #c4841d;
+    -kd-toast-bg: #1f2328;
+    -kd-toast-text: #ffffff;
+}
+
+.root.dark {
+    -kd-bg: #0f1011;
+    -kd-card: #17181b;
+    -kd-border: #26282d;
+    -kd-divider: #222429;
+    -kd-text: #e6e7ea;
+    -kd-text-2: #a4a7ae;
+    -kd-text-3: #6f737b;
+    -kd-hover: #1f2125;
+    -kd-selected: #26282e;
+    -kd-accent: #7c85e8;
+    -kd-accent-soft: #23263f;
+    -kd-soft-bg: #1b1c20;
+    -kd-chip: #1f2125;
+    -kd-ok: #4cc38a;
+    -kd-warn: #ff6b5e;
+    -kd-pending: #e0a43a;
+    -kd-toast-bg: #e6e7ea;
+    -kd-toast-text: #111214;
 }
 
 .app-root {
@@ -123,7 +153,7 @@
 }
 
 .message-list .item-cell:hover {
-    -fx-background-color: #f7f8fa;
+    -fx-background-color: -kd-soft-bg;
 }
 
 .message-list .item-cell:selected {
@@ -131,7 +161,7 @@
 }
 
 .message-list .header-cell {
-    -fx-background-color: #f7f8fa;
+    -fx-background-color: -kd-soft-bg;
     -fx-padding: 5 14;
     -fx-border-color: transparent transparent -kd-divider transparent;
 }
@@ -205,11 +235,11 @@
 }
 
 .reader-auth.auth-ok {
-    -fx-text-fill: #26a269;
+    -fx-text-fill: -kd-ok;
 }
 
 .reader-auth.auth-warn {
-    -fx-text-fill: #b42318;
+    -fx-text-fill: -kd-warn;
     -fx-font-weight: bold;
 }
 
@@ -222,7 +252,7 @@
 }
 
 .attachment-chip {
-    -fx-background-color: #f4f5f8;
+    -fx-background-color: -kd-chip;
     -fx-background-radius: 6;
     -fx-border-color: -kd-border;
     -fx-border-radius: 6;
@@ -237,7 +267,7 @@
 }
 
 .images-banner {
-    -fx-background-color: #f7f8fa;
+    -fx-background-color: -kd-soft-bg;
     -fx-background-radius: 6;
     -fx-border-color: -kd-border;
     -fx-border-radius: 6;
@@ -266,18 +296,34 @@
 }
 
 .live.live-on {
-    -fx-text-fill: #26a269;
+    -fx-text-fill: -kd-ok;
 }
 
 .live.live-off {
-    -fx-text-fill: #c4841d;
+    -fx-text-fill: -kd-pending;
 }
 
 .toast {
-    -fx-background-color: #1f2328;
+    -fx-background-color: -kd-toast-bg;
     -fx-background-radius: 8;
-    -fx-text-fill: white;
+    -fx-text-fill: -kd-toast-text;
     -fx-font-size: 13px;
     -fx-padding: 10 16;
     -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.18), 12, 0, 0, 4);
+}
+
+/* ---- theme toggle ---------------------------------------------------------- */
+
+.theme-toggle {
+    -fx-background-color: transparent;
+    -fx-background-radius: 6;
+    -fx-border-width: 0;
+    -fx-padding: 2 8;
+    -fx-font-size: 14px;
+    -fx-text-fill: -kd-text-2;
+    -fx-cursor: hand;
+}
+
+.theme-toggle:hover {
+    -fx-background-color: -kd-hover;
 }

@@ -14,6 +14,7 @@ Milestones 1–5 of the spec: IMAP sync, H2 cache, a Linear-style desktop window
 - White card with a breadcrumb, sync status, the message list grouped by day (Today, Yesterday, This week, This month, Older) and a reader
 - Opens instantly from the cache, then syncs in the background
 - Opening a message doesn't mark it read on the server yet
+- Light and dark theme: the ☾ / ☀ button in the header or `Ctrl+Shift+L` (`Cmd+Shift+L` on macOS); your choice is remembered in `~/.kdemail/settings.properties`. In dark mode HTML mail stays on a white sheet, like most mail apps, because newsletters are designed for a light background
 - Shortcuts: `J` / `K` next and previous message, `F5` sync
 
 **Safe HTML and attachments (milestone 5)**
@@ -99,5 +100,5 @@ src/main/resources/com/kdemail/ui/linear.css   the Linear-style theme
 
 ## Next
 
-- Command menu (Ctrl+K), more shortcuts, dark theme
+- Command menu (Ctrl+K), more shortcuts
 - Flag sync and removal of messages deleted on the server

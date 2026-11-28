@@ -64,6 +64,13 @@ public final class HtmlSanitizer {
             pre.plain { white-space: pre-wrap; font: inherit; line-height: 1.5; margin: 0; }
             """;
 
+    /** Dark mode, plain text: our own colours. */
+    private static final String DARK_TEXT_STYLE = "html, body { background: #17181b; color: #e6e7ea; } a { color: #9aa2f0; }\n";
+
+    /** Dark mode, HTML mail: keep it on a white sheet with some room around the content. */
+    private static final String DARK_SHEET_STYLE =
+            "html { background: #ffffff; color: #1f2328; } body { padding: 16px 16px 32px 16px; }\n";
+
     private static final Pattern CSS_COMMENT = Pattern.compile("(?s)/\\*.*?\\*/");
     private static final Pattern CSS_IMPORT = Pattern.compile("(?i)@import[^;]*;?");
     private static final Pattern CSS_DANGER = Pattern.compile(
@@ -75,10 +82,19 @@ public final class HtmlSanitizer {
     }
 
     public static Result render(ParsedMessage message, boolean allowRemoteImages) {
+        return render(message, allowRemoteImages, false);
+    }
+
+    /**
+     * @param dark the app is in dark mode: plain-text mail is shown light-on-dark, HTML mail
+     *             stays on a white sheet (as in most mail apps), because newsletters are
+     *             designed for a light background and become unreadable when inverted
+     */
+    public static Result render(ParsedMessage message, boolean allowRemoteImages, boolean dark) {
         if (message.html() == null || message.html().isBlank()) {
             String text = message.text() == null ? "" : message.text();
-            return new Result(page("", "", "<pre class=\"plain\">" + Entities.escape(text) + "</pre>",
-                    allowRemoteImages), 0);
+            return new Result(page(dark ? DARK_TEXT_STYLE : "", "",
+                    "<pre class=\"plain\">" + Entities.escape(text) + "</pre>", allowRemoteImages), 0);
         }
 
         Rewriter rw = new Rewriter(message, allowRemoteImages);
@@ -117,7 +133,8 @@ public final class HtmlSanitizer {
                 img.attr("src", url);
             }
         }
-        return new Result(page(css.toString(), bodyAttrs, clean.body().html(), allowRemoteImages), rw.blocked);
+        String sheet = dark ? DARK_SHEET_STYLE : "";
+        return new Result(page(sheet + css, bodyAttrs, clean.body().html(), allowRemoteImages), rw.blocked);
     }
 
     private static String bodyAttributes(Element body, Rewriter rw) {

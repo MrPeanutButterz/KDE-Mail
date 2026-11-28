@@ -3,6 +3,7 @@ package com.kdemail.ui;
 import com.kdemail.app.DateGroups;
 import com.kdemail.app.FolderOrder;
 import com.kdemail.app.MailService;
+import com.kdemail.app.Settings;
 import com.kdemail.mail.IdleWatcher;
 import com.kdemail.store.CachedMessage;
 import com.kdemail.store.FolderState;
@@ -16,10 +17,12 @@ import javafx.geometry.Orientation;
 import javafx.geometry.Pos;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
+import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListView;
 import javafx.scene.control.SplitPane;
 import javafx.scene.control.TextInputControl;
+import javafx.scene.control.Tooltip;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.BorderPane;
@@ -53,6 +56,10 @@ final class MainWindow {
     private final Label status = new Label();
 
     private final ReaderPane reader;
+    private final Settings settings;
+    private final Button themeToggle = new Button();
+    private Theme theme = Theme.LIGHT;
+    private Scene scene;
 
     private FolderState currentFolder;
     private CachedMessage currentMessage;
@@ -69,8 +76,9 @@ final class MainWindow {
     private boolean inboxSyncAgain;
     private boolean initialSyncDone; // no "500 new messages" toast on the very first sync
 
-    MainWindow(MailService service, HostServices host) {
+    MainWindow(MailService service, HostServices host, Settings settings) {
         this.service = service;
+        this.settings = settings;
         this.reader = new ReaderPane(service, host);
         build();
     }
@@ -84,9 +92,34 @@ final class MainWindow {
         reloadFolders().thenRun(() -> Platform.runLater(this::sync));
     }
 
-    /** J/K move through the list, F5 syncs. Ignored while typing in an editable field. */
+    /** Applies the saved theme (light by default) to the window. */
+    void initTheme(Scene scene) {
+        this.scene = scene;
+        applyTheme(Theme.parse(settings.get("theme", "light")));
+    }
+
+    private void toggleTheme() {
+        applyTheme(theme.other());
+        settings.set("theme", theme.key());
+    }
+
+    private void applyTheme(Theme t) {
+        theme = t;
+        if (scene != null) {
+            t.apply(scene);
+        }
+        reader.setDark(t == Theme.DARK);
+        themeToggle.setText(t == Theme.DARK ? "☀" : "☾");
+    }
+
+    /** J/K move through the list, F5 syncs, Ctrl/Cmd+Shift+L switches theme. Ignored while typing. */
     void installShortcuts(Scene scene) {
         scene.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
+            if (e.isShortcutDown() && e.isShiftDown() && e.getCode() == KeyCode.L) {
+                toggleTheme();
+                e.consume();
+                return;
+            }
             if (e.getTarget() instanceof TextInputControl t && t.isEditable()) {
                 return;
             }
@@ -162,7 +195,11 @@ final class MainWindow {
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
         liveLabel.getStyleClass().add("live");
-        HBox header = new HBox(12, crumb, spacer, liveLabel, status);
+        themeToggle.getStyleClass().add("theme-toggle");
+        themeToggle.setFocusTraversable(false);
+        themeToggle.setTooltip(new Tooltip("Light / dark  (Ctrl+Shift+L)"));
+        themeToggle.setOnAction(e -> toggleTheme());
+        HBox header = new HBox(12, crumb, spacer, liveLabel, status, themeToggle);
         header.setAlignment(Pos.CENTER_LEFT);
         header.getStyleClass().add("header-bar");
         return header;

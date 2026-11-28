@@ -116,6 +116,16 @@ class HtmlSanitizerTest {
     }
 
     @Test
+    void darkModeKeepsHtmlOnAWhiteSheetAndDarkensPlainText() {
+        String html = HtmlSanitizer.render(html("<p>x</p>", Map.of()), false, true).page();
+        String text = HtmlSanitizer.render(
+                new ParsedMessage(null, "hi", List.of(), Map.of(), AuthResults.NONE), false, true).page();
+
+        assertTrue(html.contains("html { background: #ffffff;"));
+        assertTrue(text.contains("background: #17181b"));
+    }
+
+    @Test
     void plainTextIsEscaped() {
         ParsedMessage m = new ParsedMessage(null, "<b>not bold</b> & more", List.of(), Map.of(), AuthResults.NONE);
 
