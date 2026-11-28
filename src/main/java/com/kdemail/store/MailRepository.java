@@ -70,8 +70,12 @@ public final class MailRepository implements AutoCloseable {
                         CONSTRAINT uq_message UNIQUE (folder_id, uid)
                     )""");
             st.execute("CREATE INDEX IF NOT EXISTS idx_message_folder_date ON message(folder_id, sent_at)");
-            // Added in milestone 2: plain text of the body, filled the first time a message is opened.
-            st.execute("ALTER TABLE message ADD COLUMN IF NOT EXISTS body_text VARCHAR");
+            st.execute("""
+                    CREATE TABLE IF NOT EXISTS trusted_sender (
+                        account_email VARCHAR(320) NOT NULL,
+                        address       VARCHAR(320) NOT NULL,
+                        CONSTRAINT pk_trusted_sender PRIMARY KEY (account_email, address)
+                    )""");
         }
     }
 
@@ -206,24 +210,23 @@ public final class MailRepository implements AutoCloseable {
         }
     }
 
-    /** Cached body text, or null when it hasn't been downloaded yet. */
-    public synchronized String findBodyText(long folderId, long uid) throws SQLException {
+    /** Senders whose remote images are always shown ("Always show images from …"). */
+    public synchronized boolean isTrustedSender(String accountEmail, String address) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(
-                "SELECT body_text FROM message WHERE folder_id = ? AND uid = ?")) {
-            ps.setLong(1, folderId);
-            ps.setLong(2, uid);
+                "SELECT 1 FROM trusted_sender WHERE account_email = ? AND address = ?")) {
+            ps.setString(1, accountEmail);
+            ps.setString(2, address.toLowerCase(java.util.Locale.ROOT));
             try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() ? rs.getString(1) : null;
+                return rs.next();
             }
         }
     }
 
-    public synchronized void saveBodyText(long folderId, long uid, String text) throws SQLException {
+    public synchronized void trustSender(String accountEmail, String address) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(
-                "UPDATE message SET body_text = ? WHERE folder_id = ? AND uid = ?")) {
-            ps.setString(1, text);
-            ps.setLong(2, folderId);
-            ps.setLong(3, uid);
+                "MERGE INTO trusted_sender (account_email, address) KEY (account_email, address) VALUES (?, ?)")) {
+            ps.setString(1, accountEmail);
+            ps.setString(2, address.toLowerCase(java.util.Locale.ROOT));
             ps.executeUpdate();
         }
     }

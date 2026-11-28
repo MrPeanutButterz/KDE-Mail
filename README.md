@@ -2,20 +2,29 @@
 
 A desktop email client in Java. It talks straight to your mail server over IMAP and SMTP — no backend, no API — and keeps a local H2 cache so it opens instantly.
 
-**Stack:** Java 21 · Angus Mail (IMAP/SMTP) · H2 (embedded) · JavaFX 21 + AtlantaFX (UI)
+**Stack:** Java 21 · Angus Mail (IMAP/SMTP) · H2 (embedded) · JavaFX 21 + AtlantaFX (UI) · jsoup (HTML sanitising)
 
 ## Status
 
-Milestones 1–4 of the spec: IMAP sync, H2 cache, a Linear-style desktop window and live mail.
+Milestones 1–5 of the spec: IMAP sync, H2 cache, a Linear-style desktop window, live mail and safe HTML.
 
 **Window (milestone 2)**
 
 - Grey sidebar with your folders (Inbox first) and unread counts
 - White card with a breadcrumb, sync status, the message list grouped by day (Today, Yesterday, This week, This month, Older) and a reader
 - Opens instantly from the cache, then syncs in the background
-- Reader shows plain text only: HTML mail is reduced to text, so no scripts or remote images ever load (the sanitised HTML view is milestone 5)
 - Opening a message doesn't mark it read on the server yet
 - Shortcuts: `J` / `K` next and previous message, `F5` sync
+
+**Safe HTML and attachments (milestone 5)**
+
+- HTML mail is shown in a WebView with JavaScript off, after jsoup strips everything outside an allow-list: no scripts, iframes, forms, event handlers or `javascript:` links
+- Styles that could load something (`url(...)`, `@import`) are dropped; the page also carries a strict Content-Security-Policy
+- Remote images are blocked (tracking pixels) until you click **Show images**, or **Always show from …** for a trusted sender; images embedded in the mail show straight away
+- Links never open inside the app: clicking one shows the real address and asks before opening it in your browser
+- Sender check from the `Authentication-Results` header (topmost only, the one your provider added): ✓ Verified sender, or a red warning when SPF, DKIM or DMARC fails
+- Attachments are listed as chips and only ever saved, never opened; programs and macro documents (`.exe`, `.js`, `.docm`, …) ask first, and file names are cleaned so they can't escape the folder or hide their extension
+- The whole message is downloaded once and kept as `~/.kdemail/messages/…/*.eml`, so it opens offline afterwards
 
 **Live mail (milestone 4)**
 
@@ -74,13 +83,15 @@ src/main/java/com/kdemail/
   mail/     ImapMailSource     Angus Mail: connect, list folders, fetch headers and body text
             IdleWatcher        IMAP IDLE on the inbox, keepalive, reconnect with Backoff
             MailSource         interface, so the sync can be tested without a server
-            BodyText           MIME to plain text (HTML stripped)
-  store/    MailRepository     H2 schema and queries (folders, messages, cached bodies)
+            MessageParts       .eml to HTML/text, attachments, inline images, AuthResults
+  store/    MailRepository     H2 schema and queries (folders, messages, trusted senders)
+            MessageCache       downloaded .eml files on disk
   sync/     SyncService        UIDVALIDITY check + incremental fetch per folder
   app/      MailService        runs all mail and database work on one background thread
             DateGroups         Today / Yesterday / ... grouping for the list
             FolderOrder        Inbox first, display names
-  ui/       MailApp            JavaFX app; MainWindow, FolderCell, MessageCell, DesktopNotifier
+            HtmlSanitizer      jsoup allow-list, image blocking, CSP page
+  ui/       MailApp            JavaFX app; MainWindow, ReaderPane, FolderCell, MessageCell, DesktopNotifier
 src/main/resources/com/kdemail/ui/linear.css   the Linear-style theme
   Launcher.java                desktop entry point
   Main.java                    console run: sync, then print the newest inbox messages

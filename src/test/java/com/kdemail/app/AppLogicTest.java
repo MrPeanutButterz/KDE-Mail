@@ -6,8 +6,12 @@ import com.kdemail.mail.MessageHeader;
 import com.kdemail.store.CachedMessage;
 import com.kdemail.store.FolderState;
 import com.kdemail.store.MailRepository;
+import com.kdemail.store.MessageCache;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -16,6 +20,8 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AppLogicTest {
 
@@ -49,17 +55,27 @@ class AppLogicTest {
     }
 
     @Test
-    void bodyIsDownloadedOnceThenServedFromCache() throws Exception {
+    void messageIsDownloadedOnceThenOpenedFromDisk(@TempDir Path dir) throws Exception {
         CountingSource source = new CountingSource();
         try (MailRepository repo = MailRepository.open("jdbc:h2:mem:" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1");
-             MailService service = new MailService("me@example.com", source, repo)) {
+             MailService service = new MailService("me@example.com", source, repo, new MessageCache(dir))) {
             service.sync().get();
             FolderState inbox = service.folders().get().get(0);
 
-            assertEquals("body of 1", service.bodyText(inbox, 1).get());
-            assertEquals("body of 1", service.bodyText(inbox, 1).get());
+            assertEquals("body of 1", service.content(inbox, 1).get().text().strip());
+            assertEquals("body of 1", service.content(inbox, 1).get().text().strip());
             assertEquals(1, source.bodyFetches);
             assertEquals(1, source.connects);
+        }
+    }
+
+    @Test
+    void trustedSendersAreRemembered() throws Exception {
+        try (MailRepository repo = MailRepository.open("jdbc:h2:mem:" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1")) {
+            repo.trustSender("me@example.com", "News@Shop.example");
+
+            assertTrue(repo.isTrustedSender("me@example.com", "news@shop.example"));
+            assertFalse(repo.isTrustedSender("me@example.com", "other@shop.example"));
         }
     }
 
@@ -94,9 +110,9 @@ class AppLogicTest {
         }
 
         @Override
-        public String fetchBodyText(String folder, long uid) {
+        public byte[] fetchRaw(String folder, long uid) {
             bodyFetches++;
-            return "body of " + uid;
+            return ("Subject: Hi\r\n\r\nbody of " + uid + "\r\n").getBytes(StandardCharsets.US_ASCII);
         }
 
         @Override

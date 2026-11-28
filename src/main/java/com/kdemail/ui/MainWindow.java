@@ -9,6 +9,7 @@ import com.kdemail.store.FolderState;
 import com.kdemail.sync.SyncReport;
 import javafx.animation.FadeTransition;
 import javafx.animation.PauseTransition;
+import javafx.application.HostServices;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Orientation;
@@ -18,7 +19,6 @@ import javafx.scene.Scene;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListView;
 import javafx.scene.control.SplitPane;
-import javafx.scene.control.TextArea;
 import javafx.scene.control.TextInputControl;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
@@ -31,7 +31,6 @@ import javafx.scene.layout.VBox;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.concurrent.CompletionException;
 import javafx.util.Duration;
@@ -45,8 +44,6 @@ import javafx.util.Duration;
  */
 final class MainWindow {
 
-    private static final DateTimeFormatter READER_DATE = DateTimeFormatter.ofPattern("EEE d MMM yyyy, HH:mm");
-
     private final MailService service;
     private final BorderPane root = new BorderPane();
 
@@ -55,12 +52,7 @@ final class MainWindow {
     private final Label crumb = new Label();
     private final Label status = new Label();
 
-    private final Label readerSubject = new Label();
-    private final Label readerFrom = new Label();
-    private final Label readerTo = new Label();
-    private final TextArea readerBody = new TextArea();
-    private final VBox reader = new VBox();
-    private final Label readerEmpty = new Label("Select a message");
+    private final ReaderPane reader;
 
     private FolderState currentFolder;
     private CachedMessage currentMessage;
@@ -77,8 +69,9 @@ final class MainWindow {
     private boolean inboxSyncAgain;
     private boolean initialSyncDone; // no "500 new messages" toast on the very first sync
 
-    MainWindow(MailService service) {
+    MainWindow(MailService service, HostServices host) {
         this.service = service;
+        this.reader = new ReaderPane(service, host);
         build();
     }
 
@@ -185,23 +178,7 @@ final class MainWindow {
             }
         });
 
-        readerSubject.getStyleClass().add("reader-subject");
-        readerSubject.setWrapText(true);
-        readerFrom.getStyleClass().add("reader-meta");
-        readerTo.getStyleClass().add("reader-meta");
-        readerBody.getStyleClass().add("reader-body");
-        readerBody.setEditable(false);
-        readerBody.setWrapText(true);
-        VBox.setVgrow(readerBody, Priority.ALWAYS);
-        reader.getChildren().addAll(readerSubject, readerFrom, readerTo, readerBody);
-        reader.getStyleClass().add("reader");
-        reader.setVisible(false);
-        readerEmpty.getStyleClass().add("reader-empty");
-
-        StackPane readerPane = new StackPane(readerEmpty, reader);
-        readerPane.getStyleClass().add("reader-pane");
-
-        SplitPane split = new SplitPane(messageList, readerPane);
+        SplitPane split = new SplitPane(messageList, reader.node());
         split.setOrientation(Orientation.HORIZONTAL);
         split.setDividerPositions(0.42);
         SplitPane.setResizableWithParent(messageList, false);
@@ -259,8 +236,7 @@ final class MainWindow {
             }
         }
         currentMessage = null;
-        reader.setVisible(false);
-        readerEmpty.setVisible(true);
+        reader.clear();
     }
 
     private void openMessage(CachedMessage m) {
@@ -270,27 +246,7 @@ final class MainWindow {
         }
         currentMessage = m;
         currentMessageFolderId = folder.id();
-        readerEmpty.setVisible(false);
-        reader.setVisible(true);
-        readerSubject.setText(m.subject() == null || m.subject().isBlank() ? "(no subject)" : m.subject());
-        readerFrom.setText(nullToEmpty(m.from())
-                + (m.sentAt() == null ? "" : "  ·  " + READER_DATE.format(
-                        m.sentAt().atZoneSameInstant(ZoneId.systemDefault()))));
-        readerTo.setText(m.to() == null ? "" : "To: " + m.to());
-        readerBody.setText("Loading…");
-
-        service.bodyText(folder, m.uid()).whenComplete((text, err) -> Platform.runLater(() -> {
-            if (currentMessage != m) {
-                return; // the user moved on
-            }
-            if (err != null) {
-                readerBody.setText("Couldn't load this message.\n\n" + reason(err));
-            } else {
-                readerBody.setText(text.isBlank() ? "(This message has no text.)" : text);
-                readerBody.positionCaret(0);
-                readerBody.setScrollTop(0);
-            }
-        }));
+        reader.show(folder, m);
     }
 
     private void sync() {
@@ -402,9 +358,5 @@ final class MainWindow {
     private static String reason(Throwable e) {
         Throwable t = e instanceof CompletionException && e.getCause() != null ? e.getCause() : e;
         return t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
-    }
-
-    private static String nullToEmpty(String s) {
-        return s == null ? "" : s;
     }
 }

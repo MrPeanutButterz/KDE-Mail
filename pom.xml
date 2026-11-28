@@ -18,6 +18,7 @@
         <junit.version>5.11.3</junit.version>
         <javafx.version>21.0.5</javafx.version>
         <atlantafx.version>2.0.1</atlantafx.version>
+        <jsoup.version>1.18.3</jsoup.version>
         <main.class>com.kdemail.Launcher</main.class>
     </properties>
 
@@ -43,9 +44,21 @@
             <version>${javafx.version}</version>
         </dependency>
         <dependency>
+            <groupId>org.openjfx</groupId>
+            <artifactId>javafx-web</artifactId>
+            <version>${javafx.version}</version>
+        </dependency>
+        <dependency>
             <groupId>io.github.mkpaz</groupId>
             <artifactId>atlantafx-base</artifactId>
             <version>${atlantafx.version}</version>
+        </dependency>
+
+        <!-- HTML sanitising -->
+        <dependency>
+            <groupId>org.jsoup</groupId>
+            <artifactId>jsoup</artifactId>
+            <version>${jsoup.version}</version>
         </dependency>
 
         <dependency>

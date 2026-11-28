@@ -22,12 +22,10 @@ public interface MailSource extends AutoCloseable {
     FolderSnapshot fetchNewHeaders(String folder, long knownUidValidity, long lastUid) throws MailException;
 
     /**
-     * Readable text of one message: the text/plain part, or the HTML part reduced to plain
-     * text. Never returns markup, so nothing in it can run. Does not mark the message as read.
-     *
-     * @return the text, or an empty string when the message has no text part or is gone
+     * The complete message as sent (RFC 822 / .eml bytes), including attachments.
+     * Does not mark the message as read.
      */
-    String fetchBodyText(String folder, long uid) throws MailException;
+    byte[] fetchRaw(String folder, long uid) throws MailException;
 
     @Override
     void close();

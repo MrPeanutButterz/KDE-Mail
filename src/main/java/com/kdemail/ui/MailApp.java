@@ -6,6 +6,7 @@ import com.kdemail.config.AccountConfig;
 import com.kdemail.mail.IdleWatcher;
 import com.kdemail.mail.ImapMailSource;
 import com.kdemail.store.MailRepository;
+import com.kdemail.store.MessageCache;
 import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.scene.Scene;
@@ -42,8 +43,9 @@ public final class MailApp extends Application {
             return;
         }
 
-        service = new MailService(account.email(), new ImapMailSource(account), repository);
-        window = new MainWindow(service);
+        service = new MailService(account.email(), new ImapMailSource(account), repository,
+                MessageCache.openDefault());
+        window = new MainWindow(service, getHostServices());
 
         Scene scene = new Scene(window.root(), 1200, 760);
         scene.getStylesheets().add(

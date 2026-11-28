@@ -154,8 +154,8 @@ class SyncServiceTest {
         }
 
         @Override
-        public String fetchBodyText(String folder, long uid) {
-            return "";
+        public byte[] fetchRaw(String folder, long uid) {
+            return new byte[0];
         }
 
         @Override

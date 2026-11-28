@@ -2,9 +2,12 @@ package com.kdemail.app;
 
 import com.kdemail.mail.MailException;
 import com.kdemail.mail.MailSource;
+import com.kdemail.mail.MessageParts;
+import com.kdemail.mail.ParsedMessage;
 import com.kdemail.store.CachedMessage;
 import com.kdemail.store.FolderState;
 import com.kdemail.store.MailRepository;
+import com.kdemail.store.MessageCache;
 import com.kdemail.sync.SyncReport;
 import com.kdemail.sync.SyncService;
 
@@ -28,6 +31,7 @@ public final class MailService implements AutoCloseable {
     private final String accountEmail;
     private final MailSource source;
     private final MailRepository repository;
+    private final MessageCache messageCache;
     private final SyncService sync;
     private final ExecutorService mailThread = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "mail");
@@ -36,10 +40,12 @@ public final class MailService implements AutoCloseable {
     });
     private boolean connected;
 
-    public MailService(String accountEmail, MailSource source, MailRepository repository) {
+    public MailService(String accountEmail, MailSource source, MailRepository repository,
+                       MessageCache messageCache) {
         this.accountEmail = accountEmail;
         this.source = source;
         this.repository = repository;
+        this.messageCache = messageCache;
         this.sync = new SyncService(accountEmail, source, repository);
     }
 
@@ -88,23 +94,36 @@ public final class MailService implements AutoCloseable {
         });
     }
 
-    /** Body text from the cache, downloading and caching it the first time. */
-    public CompletableFuture<String> bodyText(FolderState folder, long uid) {
+    /**
+     * The whole message, taken apart. Downloaded once (with attachments) and kept as an
+     * .eml file, so it opens offline afterwards.
+     */
+    public CompletableFuture<ParsedMessage> content(FolderState folder, long uid) {
         return run(() -> {
-            String cached = repository.findBodyText(folder.id(), uid);
-            if (cached != null) {
-                return cached;
+            byte[] raw = messageCache.read(folder, uid);
+            if (raw == null) {
+                ensureConnected();
+                try {
+                    raw = source.fetchRaw(folder.fullName(), uid);
+                } catch (MailException e) {
+                    connected = false;
+                    throw e;
+                }
+                messageCache.write(folder, uid, raw);
             }
-            ensureConnected();
-            String text;
-            try {
-                text = source.fetchBodyText(folder.fullName(), uid);
-            } catch (MailException e) {
-                connected = false;
-                throw e;
-            }
-            repository.saveBodyText(folder.id(), uid, text);
-            return text;
+            return MessageParts.parse(raw);
+        });
+    }
+
+    public CompletableFuture<Boolean> isTrustedSender(String address) {
+        return run(() -> address != null && repository.isTrustedSender(accountEmail, address));
+    }
+
+    /** Always show remote images from this address. */
+    public CompletableFuture<Void> trustSender(String address) {
+        return run(() -> {
+            repository.trustSender(accountEmail, address);
+            return null;
         });
     }
 

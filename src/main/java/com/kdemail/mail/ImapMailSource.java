@@ -12,6 +12,7 @@ import jakarta.mail.UIDFolder;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -111,17 +112,18 @@ public final class ImapMailSource implements MailSource {
     }
 
     @Override
-    public String fetchBodyText(String folderName, long uid) throws MailException {
+    public byte[] fetchRaw(String folderName, long uid) throws MailException {
         Folder folder = null;
         try {
             folder = store.getFolder(folderName);
             folder.open(Folder.READ_ONLY);
             Message m = ((UIDFolder) folder).getMessageByUID(uid);
             if (m == null) {
-                return "";
+                throw new MailException("Message " + uid + " is no longer on the server", null);
             }
-            String text = BodyText.extract(m);
-            return text == null ? "" : text;
+            ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(1024, m.getSize()));
+            m.writeTo(out); // BODY.PEEK[]: doesn't mark the message read
+            return out.toByteArray();
         } catch (MessagingException | IOException e) {
             throw new MailException("Could not load message " + uid + ": " + e.getMessage(), e);
         } finally {

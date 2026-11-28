@@ -199,24 +199,63 @@
     -fx-text-fill: -kd-text-2;
 }
 
-.reader-body {
-    -fx-font-size: 14px;
+.reader-auth {
+    -fx-font-size: 12px;
+    -fx-padding: 6 0 0 0;
+}
+
+.reader-auth.auth-ok {
+    -fx-text-fill: #26a269;
+}
+
+.reader-auth.auth-warn {
+    -fx-text-fill: #b42318;
+    -fx-font-weight: bold;
+}
+
+.reader-auth.auth-neutral {
+    -fx-text-fill: -kd-text-3;
+}
+
+.attachments {
+    -fx-padding: 10 0 0 0;
+}
+
+.attachment-chip {
+    -fx-background-color: #f4f5f8;
+    -fx-background-radius: 6;
+    -fx-border-color: -kd-border;
+    -fx-border-radius: 6;
+    -fx-padding: 4 10;
+    -fx-font-size: 12px;
     -fx-text-fill: -kd-text;
-    -fx-background-color: transparent;
-    -fx-background-insets: 0;
-    -fx-border-width: 0;
+    -fx-cursor: hand;
+}
+
+.attachment-chip:hover {
+    -fx-background-color: -kd-hover;
+}
+
+.images-banner {
+    -fx-background-color: #f7f8fa;
+    -fx-background-radius: 6;
+    -fx-border-color: -kd-border;
+    -fx-border-radius: 6;
+    -fx-padding: 6 8 6 12;
+}
+
+.banner-text {
+    -fx-font-size: 12px;
+    -fx-text-fill: -kd-text-2;
+}
+
+.banner-button {
+    -fx-font-size: 12px;
+    -fx-padding: 3 10;
+}
+
+.reader-web {
     -fx-padding: 14 0 0 0;
-}
-
-.reader-body .content {
-    -fx-background-color: transparent;
-    -fx-padding: 0;
-}
-
-.reader-body:focused {
-    -fx-background-color: transparent;
-    -fx-faint-focus-color: transparent;
-    -fx-focus-color: transparent;
 }
 
 /* ---- live mail ------------------------------------------------------------- */
