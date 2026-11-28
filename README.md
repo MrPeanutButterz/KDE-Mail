@@ -6,7 +6,7 @@ A desktop email client in Java. It talks straight to your mail server over IMAP 
 
 ## Status
 
-Milestones 1–3 of the spec: IMAP sync, H2 cache and a Linear-style desktop window.
+Milestones 1–4 of the spec: IMAP sync, H2 cache, a Linear-style desktop window and live mail.
 
 **Window (milestone 2)**
 
@@ -16,6 +16,14 @@ Milestones 1–3 of the spec: IMAP sync, H2 cache and a Linear-style desktop win
 - Reader shows plain text only: HTML mail is reduced to text, so no scripts or remote images ever load (the sanitised HTML view is milestone 5)
 - Opening a message doesn't mark it read on the server yet
 - Shortcuts: `J` / `K` next and previous message, `F5` sync
+
+**Live mail (milestone 4)**
+
+- A second IMAP connection IDLEs on the inbox, so new mail shows up within seconds
+- IDLE is renewed every 25 minutes (servers drop idle connections after about 29)
+- Reconnects with backoff (2s, 4s, 8s … up to 5 min); servers without IDLE are checked every 2 minutes
+- Header shows the state: **● Live**, Connecting…, Reconnecting
+- New mail: a toast in the window, plus a system notification when the window isn't focused (Windows and most Linux desktops; macOS gets the toast only for now)
 
 **Sync and cache (milestones 1 and 3)**
 
@@ -64,6 +72,7 @@ The cache lives at `~/.kdemail/mail.mv.db`. Deleting it is safe; the next run ju
 src/main/java/com/kdemail/
   config/   AccountConfig      account settings; password from KDEMAIL_PASSWORD
   mail/     ImapMailSource     Angus Mail: connect, list folders, fetch headers and body text
+            IdleWatcher        IMAP IDLE on the inbox, keepalive, reconnect with Backoff
             MailSource         interface, so the sync can be tested without a server
             BodyText           MIME to plain text (HTML stripped)
   store/    MailRepository     H2 schema and queries (folders, messages, cached bodies)
@@ -71,7 +80,7 @@ src/main/java/com/kdemail/
   app/      MailService        runs all mail and database work on one background thread
             DateGroups         Today / Yesterday / ... grouping for the list
             FolderOrder        Inbox first, display names
-  ui/       MailApp            JavaFX app; MainWindow, FolderCell, MessageCell
+  ui/       MailApp            JavaFX app; MainWindow, FolderCell, MessageCell, DesktopNotifier
 src/main/resources/com/kdemail/ui/linear.css   the Linear-style theme
   Launcher.java                desktop entry point
   Main.java                    console run: sync, then print the newest inbox messages
@@ -80,5 +89,4 @@ src/main/resources/com/kdemail/ui/linear.css   the Linear-style theme
 ## Next
 
 - Command menu (Ctrl+K), more shortcuts, dark theme
-- Milestone 4: IMAP IDLE for live mail
 - Flag sync and removal of messages deleted on the server

@@ -7,7 +7,6 @@ import jakarta.mail.Flags;
 import jakarta.mail.Folder;
 import jakarta.mail.Message;
 import jakarta.mail.MessagingException;
-import jakarta.mail.Session;
 import jakarta.mail.Store;
 import jakarta.mail.UIDFolder;
 import jakarta.mail.internet.InternetAddress;
@@ -19,7 +18,6 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
-import java.util.Properties;
 
 /**
  * IMAP over TLS (port 993) using Angus Mail.
@@ -43,20 +41,8 @@ public final class ImapMailSource implements MailSource {
 
     @Override
     public void connect() throws MailException {
-        Properties props = new Properties();
-        props.put("mail.store.protocol", "imaps");
-        props.put("mail.imaps.host", account.imapHost());
-        props.put("mail.imaps.port", String.valueOf(account.imapPort()));
-        props.put("mail.imaps.ssl.checkserveridentity", "true");
-        props.put("mail.imaps.connectiontimeout", "15000");
-        props.put("mail.imaps.timeout", "60000");
-        // Fetch with BODY.PEEK so opening a message doesn't silently mark it read on the server.
-        props.put("mail.imaps.peek", "true");
         try {
-            Session session = Session.getInstance(props);
-            store = session.getStore("imaps");
-            store.connect(account.imapHost(), account.imapPort(), account.username(),
-                    new String(account.password()));
+            store = ImapSessions.connect(account);
             LOG.log(System.Logger.Level.INFO, "Connected to {0}", account.imapHost());
         } catch (MessagingException e) {
             throw new MailException("Could not connect to " + account.imapHost() + ": " + e.getMessage(), e);

@@ -218,3 +218,27 @@
     -fx-faint-focus-color: transparent;
     -fx-focus-color: transparent;
 }
+
+/* ---- live mail ------------------------------------------------------------- */
+
+.live {
+    -fx-font-size: 12px;
+    -fx-text-fill: -kd-text-3;
+}
+
+.live.live-on {
+    -fx-text-fill: #26a269;
+}
+
+.live.live-off {
+    -fx-text-fill: #c4841d;
+}
+
+.toast {
+    -fx-background-color: #1f2328;
+    -fx-background-radius: 8;
+    -fx-text-fill: white;
+    -fx-font-size: 13px;
+    -fx-padding: 10 16;
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.18), 12, 0, 0, 4);
+}

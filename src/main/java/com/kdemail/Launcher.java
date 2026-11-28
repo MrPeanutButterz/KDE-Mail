@@ -11,6 +11,8 @@ public final class Launcher {
 
     public static void main(String[] args) {
         Application.launch(MailApp.class, args);
+        // The tray notifier starts AWT, whose threads can keep the JVM alive after the window closes.
+        System.exit(0);
     }
 
     private Launcher() {

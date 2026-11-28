@@ -3,9 +3,12 @@ package com.kdemail.ui;
 import com.kdemail.app.DateGroups;
 import com.kdemail.app.FolderOrder;
 import com.kdemail.app.MailService;
+import com.kdemail.mail.IdleWatcher;
 import com.kdemail.store.CachedMessage;
 import com.kdemail.store.FolderState;
 import com.kdemail.sync.SyncReport;
+import javafx.animation.FadeTransition;
+import javafx.animation.PauseTransition;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Orientation;
@@ -31,6 +34,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.concurrent.CompletionException;
+import javafx.util.Duration;
 
 /**
  * The main window, laid out like Linear: a quiet grey sidebar with folders, and a white
@@ -63,13 +67,23 @@ final class MainWindow {
     private long currentMessageFolderId = -1;
     private boolean syncing;
 
+    // live mail (milestone 4)
+    private final StackPane overlay = new StackPane();
+    private final Label liveLabel = new Label();
+    private final Label toast = new Label();
+    private final PauseTransition toastTimer = new PauseTransition(Duration.seconds(4));
+    private final DesktopNotifier notifier = new DesktopNotifier();
+    private boolean inboxSyncRunning;
+    private boolean inboxSyncAgain;
+    private boolean initialSyncDone; // no "500 new messages" toast on the very first sync
+
     MainWindow(MailService service) {
         this.service = service;
         build();
     }
 
     Parent root() {
-        return root;
+        return overlay;
     }
 
     /** Shows the cache first, then syncs with the server. */
@@ -110,6 +124,19 @@ final class MainWindow {
         VBox.setVgrow(card.getChildren().get(1), Priority.ALWAYS);
         BorderPane.setMargin(card, new Insets(8, 8, 8, 0));
         root.setCenter(card);
+
+        toast.getStyleClass().add("toast");
+        toast.setVisible(false);
+        toast.setMouseTransparent(true);
+        StackPane.setAlignment(toast, Pos.BOTTOM_RIGHT);
+        StackPane.setMargin(toast, new Insets(0, 24, 24, 0));
+        toastTimer.setOnFinished(e -> {
+            FadeTransition out = new FadeTransition(Duration.millis(250), toast);
+            out.setToValue(0);
+            out.setOnFinished(x -> toast.setVisible(false));
+            out.play();
+        });
+        overlay.getChildren().addAll(root, toast);
     }
 
     private Region buildSidebar() {
@@ -141,7 +168,8 @@ final class MainWindow {
         status.getStyleClass().add("status");
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox header = new HBox(crumb, spacer, status);
+        liveLabel.getStyleClass().add("live");
+        HBox header = new HBox(12, crumb, spacer, liveLabel, status);
         header.setAlignment(Pos.CENTER_LEFT);
         header.getStyleClass().add("header-bar");
         return header;
@@ -273,6 +301,7 @@ final class MainWindow {
         status.setText("Syncing…");
         service.sync().whenComplete((report, err) -> Platform.runLater(() -> {
             syncing = false;
+            initialSyncDone = true;
             if (err != null) {
                 status.setText("Offline · " + reason(err));
                 return;
@@ -280,6 +309,76 @@ final class MainWindow {
             status.setText(summary(report));
             reloadFolders();
         }));
+    }
+
+    // ---- live mail -------------------------------------------------------------------
+
+    /** Called by the IDLE watcher, from its own thread, when the inbox changed. */
+    void onLiveChange() {
+        Platform.runLater(this::syncInbox);
+    }
+
+    /** Called by the IDLE watcher, from its own thread, when its connection state changes. */
+    void onLiveState(IdleWatcher.State state, String detail) {
+        Platform.runLater(() -> {
+            liveLabel.getStyleClass().removeAll("live-on", "live-off");
+            switch (state) {
+                case LIVE -> {
+                    liveLabel.setText("\u25CF Live");
+                    liveLabel.getStyleClass().add("live-on");
+                }
+                case POLLING -> liveLabel.setText("Checking every 2 min");
+                case CONNECTING -> liveLabel.setText("Connecting\u2026");
+                case RECONNECTING -> {
+                    liveLabel.setText("Reconnecting \u00b7 " + detail);
+                    liveLabel.getStyleClass().add("live-off");
+                }
+                case STOPPED -> liveLabel.setText("");
+            }
+        });
+    }
+
+    /** Syncs just the inbox. Changes that arrive while a sync runs trigger one more sync afterwards. */
+    private void syncInbox() {
+        if (inboxSyncRunning) {
+            inboxSyncAgain = true;
+            return;
+        }
+        inboxSyncRunning = true;
+        service.syncFolder("INBOX").whenComplete((result, err) -> Platform.runLater(() -> {
+            inboxSyncRunning = false;
+            if (err == null && result.error() == null && result.newMessages() > 0) {
+                reloadFolders();
+                if (initialSyncDone) {
+                    announce(result.newMessages());
+                }
+            }
+            if (inboxSyncAgain) {
+                inboxSyncAgain = false;
+                syncInbox();
+            }
+        }));
+    }
+
+    private void announce(int count) {
+        String text = count == 1 ? "1 new message" : count + " new messages";
+        showToast(text);
+        boolean focused = overlay.getScene() != null && overlay.getScene().getWindow() != null
+                && overlay.getScene().getWindow().isFocused();
+        if (!focused) {
+            notifier.notify("KDE Mail", text);
+        }
+    }
+
+    private void showToast(String text) {
+        toast.setText(text);
+        toast.setOpacity(1);
+        toast.setVisible(true);
+        toastTimer.playFromStart();
+    }
+
+    void close() {
+        notifier.close();
     }
 
     private void moveSelection(int delta) {

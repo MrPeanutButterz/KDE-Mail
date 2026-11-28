@@ -70,6 +70,24 @@ public final class MailService implements AutoCloseable {
         });
     }
 
+    /** Syncs one folder only, e.g. INBOX when IDLE reports a change. */
+    public CompletableFuture<SyncReport.FolderResult> syncFolder(String fullName) {
+        return run(() -> {
+            ensureConnected();
+            SyncReport.FolderResult result = sync.syncFolder(fullName);
+            if (result.error() != null) {
+                // The sync connection may have gone stale (laptop slept, server timeout): reconnect once.
+                connected = false;
+                ensureConnected();
+                result = sync.syncFolder(fullName);
+                if (result.error() != null) {
+                    connected = false;
+                }
+            }
+            return result;
+        });
+    }
+
     /** Body text from the cache, downloading and caching it the first time. */
     public CompletableFuture<String> bodyText(FolderState folder, long uid) {
         return run(() -> {

@@ -3,6 +3,7 @@ package com.kdemail.ui;
 import atlantafx.base.theme.PrimerLight;
 import com.kdemail.app.MailService;
 import com.kdemail.config.AccountConfig;
+import com.kdemail.mail.IdleWatcher;
 import com.kdemail.mail.ImapMailSource;
 import com.kdemail.store.MailRepository;
 import javafx.application.Application;
@@ -20,6 +21,8 @@ public final class MailApp extends Application {
 
     private MailRepository repository;
     private MailService service;
+    private MainWindow window;
+    private IdleWatcher watcher;
 
     @Override
     public void start(Stage stage) {
@@ -40,7 +43,7 @@ public final class MailApp extends Application {
         }
 
         service = new MailService(account.email(), new ImapMailSource(account), repository);
-        MainWindow window = new MainWindow(service);
+        window = new MainWindow(service);
 
         Scene scene = new Scene(window.root(), 1200, 760);
         scene.getStylesheets().add(
@@ -54,10 +57,31 @@ public final class MailApp extends Application {
         stage.show();
 
         window.start();
+
+        // Live mail: a second connection that IDLEs on the inbox.
+        MainWindow w = window;
+        watcher = new IdleWatcher(account, "INBOX", new IdleWatcher.Listener() {
+            @Override
+            public void onChange() {
+                w.onLiveChange();
+            }
+
+            @Override
+            public void onState(IdleWatcher.State state, String detail) {
+                w.onLiveState(state, detail);
+            }
+        });
+        watcher.start();
     }
 
     @Override
     public void stop() throws Exception {
+        if (watcher != null) {
+            watcher.close();
+        }
+        if (window != null) {
+            window.close();
+        }
         if (service != null) {
             service.close();
         }
