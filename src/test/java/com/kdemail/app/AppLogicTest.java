@@ -1,0 +1,106 @@
+package com.kdemail.app;
+
+import com.kdemail.mail.FolderSnapshot;
+import com.kdemail.mail.MailSource;
+import com.kdemail.mail.MessageHeader;
+import com.kdemail.store.CachedMessage;
+import com.kdemail.store.FolderState;
+import com.kdemail.store.MailRepository;
+import org.junit.jupiter.api.Test;
+
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+class AppLogicTest {
+
+    private static final ZoneId UTC = ZoneOffset.UTC;
+    private static final LocalDate TODAY = LocalDate.of(2026, 11, 28);
+
+    @Test
+    void groupsByDayWithCounts() {
+        List<CachedMessage> msgs = List.of(
+                msg(5, TODAY), msg(4, TODAY), msg(3, TODAY.minusDays(1)),
+                msg(2, TODAY.minusDays(3)), msg(1, TODAY.minusDays(40)));
+
+        List<DateGroups.Row> rows = DateGroups.group(msgs, TODAY, UTC);
+
+        assertEquals(new DateGroups.Header("Today", 2), rows.get(0));
+        assertEquals(new DateGroups.Header("Yesterday", 1), rows.get(3));
+        assertEquals(new DateGroups.Header("This week", 1), rows.get(5));
+        assertEquals(new DateGroups.Header("Older", 1), rows.get(7));
+        assertEquals(9, rows.size());
+    }
+
+    @Test
+    void inboxFirstThenStandardFoldersThenTheRest() {
+        List<FolderState> sorted = FolderOrder.sort(List.of(
+                folder("Work"), folder("[Gmail]/Sent Mail"), folder("Trash"), folder("INBOX")));
+
+        assertEquals(List.of("INBOX", "[Gmail]/Sent Mail", "Trash", "Work"),
+                sorted.stream().map(FolderState::fullName).toList());
+        assertEquals("Inbox", FolderOrder.displayName("INBOX"));
+        assertEquals("Sent Mail", FolderOrder.displayName("[Gmail]/Sent Mail"));
+    }
+
+    @Test
+    void bodyIsDownloadedOnceThenServedFromCache() throws Exception {
+        CountingSource source = new CountingSource();
+        try (MailRepository repo = MailRepository.open("jdbc:h2:mem:" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1");
+             MailService service = new MailService("me@example.com", source, repo)) {
+            service.sync().get();
+            FolderState inbox = service.folders().get().get(0);
+
+            assertEquals("body of 1", service.bodyText(inbox, 1).get());
+            assertEquals("body of 1", service.bodyText(inbox, 1).get());
+            assertEquals(1, source.bodyFetches);
+            assertEquals(1, source.connects);
+        }
+    }
+
+    private static CachedMessage msg(long uid, LocalDate day) {
+        return new CachedMessage(uid, "s", "a@example.com", "me@example.com",
+                day.atTime(12, 0).atOffset(ZoneOffset.UTC), false, false, false);
+    }
+
+    private static FolderState folder(String name) {
+        return new FolderState(0, name, 1, 0, 0);
+    }
+
+    private static final class CountingSource implements MailSource {
+        int connects;
+        int bodyFetches;
+
+        @Override
+        public void connect() {
+            connects++;
+        }
+
+        @Override
+        public List<String> listFolders() {
+            return List.of("INBOX");
+        }
+
+        @Override
+        public FolderSnapshot fetchNewHeaders(String folder, long knownUidValidity, long lastUid) {
+            MessageHeader h = new MessageHeader(1, "<1@x>", "Hi", "a@example.com", "me@example.com",
+                    OffsetDateTime.now(), 10, false, false, false, false);
+            return new FolderSnapshot(1, false, lastUid >= 1 ? List.of() : List.of(h), 1);
+        }
+
+        @Override
+        public String fetchBodyText(String folder, long uid) {
+            bodyFetches++;
+            return "body of " + uid;
+        }
+
+        @Override
+        public void close() {
+        }
+    }
+}

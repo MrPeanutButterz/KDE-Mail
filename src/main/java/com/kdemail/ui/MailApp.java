@@ -1,0 +1,68 @@
+package com.kdemail.ui;
+
+import atlantafx.base.theme.PrimerLight;
+import com.kdemail.app.MailService;
+import com.kdemail.config.AccountConfig;
+import com.kdemail.mail.ImapMailSource;
+import com.kdemail.store.MailRepository;
+import javafx.application.Application;
+import javafx.application.Platform;
+import javafx.scene.Scene;
+import javafx.scene.control.Alert;
+import javafx.stage.Stage;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Objects;
+
+/** The desktop app: opens the cached mail straight away, then syncs in the background. */
+public final class MailApp extends Application {
+
+    private MailRepository repository;
+    private MailService service;
+
+    @Override
+    public void start(Stage stage) {
+        Application.setUserAgentStylesheet(new PrimerLight().getUserAgentStylesheet());
+
+        AccountConfig account;
+        try {
+            List<String> args = getParameters().getUnnamed();
+            account = AccountConfig.load(args.isEmpty() ? AccountConfig.defaultPath() : Path.of(args.get(0)));
+            repository = MailRepository.openDefault();
+        } catch (Exception e) {
+            Alert alert = new Alert(Alert.AlertType.ERROR,
+                    e.getMessage() + "\n\nSee the README for how to set up ~/.kdemail/account.properties.");
+            alert.setHeaderText("KDE Mail can't start");
+            alert.showAndWait();
+            Platform.exit();
+            return;
+        }
+
+        service = new MailService(account.email(), new ImapMailSource(account), repository);
+        MainWindow window = new MainWindow(service);
+
+        Scene scene = new Scene(window.root(), 1200, 760);
+        scene.getStylesheets().add(
+                Objects.requireNonNull(MailApp.class.getResource("linear.css")).toExternalForm());
+        window.installShortcuts(scene);
+
+        stage.setTitle("KDE Mail");
+        stage.setMinWidth(820);
+        stage.setMinHeight(480);
+        stage.setScene(scene);
+        stage.show();
+
+        window.start();
+    }
+
+    @Override
+    public void stop() throws Exception {
+        if (service != null) {
+            service.close();
+        }
+        if (repository != null) {
+            repository.close();
+        }
+    }
+}

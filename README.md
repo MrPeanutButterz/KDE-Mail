@@ -2,11 +2,22 @@
 
 A desktop email client in Java. It talks straight to your mail server over IMAP and SMTP — no backend, no API — and keeps a local H2 cache so it opens instantly.
 
-**Stack:** Java 21 · Angus Mail (IMAP/SMTP) · H2 (embedded) · JavaFX (UI, coming in milestone 2)
+**Stack:** Java 21 · Angus Mail (IMAP/SMTP) · H2 (embedded) · JavaFX 21 + AtlantaFX (UI)
 
 ## Status
 
-Milestone 1 + 3 of the spec: connect over IMAP, sync with UIDs, cache in H2. It runs as a console app for now.
+Milestones 1–3 of the spec: IMAP sync, H2 cache and a Linear-style desktop window.
+
+**Window (milestone 2)**
+
+- Grey sidebar with your folders (Inbox first) and unread counts
+- White card with a breadcrumb, sync status, the message list grouped by day (Today, Yesterday, This week, This month, Older) and a reader
+- Opens instantly from the cache, then syncs in the background
+- Reader shows plain text only: HTML mail is reduced to text, so no scripts or remote images ever load (the sanitised HTML view is milestone 5)
+- Opening a message doesn't mark it read on the server yet
+- Shortcuts: `J` / `K` next and previous message, `F5` sync
+
+**Sync and cache (milestones 1 and 3)**
 
 - Connects over IMAPS (993) with certificate checks
 - Syncs every folder: stores UIDVALIDITY and the highest UID seen, then asks only for newer messages
@@ -37,8 +48,11 @@ Milestone 1 + 3 of the spec: connect over IMAP, sync with UIDs, cache in H2. It 
 
    ```bash
    mvn test
-   mvn -q compile exec:java
+   mvn javafx:run          # the desktop window
    ```
+
+   The console version from milestone 1 still works:
+   `mvn -q compile exec:java -Dexec.mainClass=com.kdemail.Main`
 
 The cache lives at `~/.kdemail/mail.mv.db`. Deleting it is safe; the next run just syncs again.
 
@@ -49,15 +63,22 @@ The cache lives at `~/.kdemail/mail.mv.db`. Deleting it is safe; the next run ju
 ```
 src/main/java/com/kdemail/
   config/   AccountConfig      account settings; password from KDEMAIL_PASSWORD
-  mail/     ImapMailSource     Angus Mail: connect, list folders, fetch new headers
+  mail/     ImapMailSource     Angus Mail: connect, list folders, fetch headers and body text
             MailSource         interface, so the sync can be tested without a server
-  store/    MailRepository     H2 schema and queries (folders, messages)
+            BodyText           MIME to plain text (HTML stripped)
+  store/    MailRepository     H2 schema and queries (folders, messages, cached bodies)
   sync/     SyncService        UIDVALIDITY check + incremental fetch per folder
+  app/      MailService        runs all mail and database work on one background thread
+            DateGroups         Today / Yesterday / ... grouping for the list
+            FolderOrder        Inbox first, display names
+  ui/       MailApp            JavaFX app; MainWindow, FolderCell, MessageCell
+src/main/resources/com/kdemail/ui/linear.css   the Linear-style theme
+  Launcher.java                desktop entry point
   Main.java                    console run: sync, then print the newest inbox messages
 ```
 
 ## Next
 
-- Milestone 2: JavaFX window (sidebar, message list, reader), Linear-style
+- Command menu (Ctrl+K), more shortcuts, dark theme
 - Milestone 4: IMAP IDLE for live mail
 - Flag sync and removal of messages deleted on the server

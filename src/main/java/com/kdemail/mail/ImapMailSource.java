@@ -13,6 +13,7 @@ import jakarta.mail.UIDFolder;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
 
+import java.io.IOException;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -49,6 +50,8 @@ public final class ImapMailSource implements MailSource {
         props.put("mail.imaps.ssl.checkserveridentity", "true");
         props.put("mail.imaps.connectiontimeout", "15000");
         props.put("mail.imaps.timeout", "60000");
+        // Fetch with BODY.PEEK so opening a message doesn't silently mark it read on the server.
+        props.put("mail.imaps.peek", "true");
         try {
             Session session = Session.getInstance(props);
             store = session.getStore("imaps");
@@ -116,6 +119,25 @@ public final class ImapMailSource implements MailSource {
             return new FolderSnapshot(uidValidity, changed, headers, folder.getUnreadMessageCount());
         } catch (MessagingException e) {
             throw new MailException("Could not sync " + folderName + ": " + e.getMessage(), e);
+        } finally {
+            closeQuietly(folder);
+        }
+    }
+
+    @Override
+    public String fetchBodyText(String folderName, long uid) throws MailException {
+        Folder folder = null;
+        try {
+            folder = store.getFolder(folderName);
+            folder.open(Folder.READ_ONLY);
+            Message m = ((UIDFolder) folder).getMessageByUID(uid);
+            if (m == null) {
+                return "";
+            }
+            String text = BodyText.extract(m);
+            return text == null ? "" : text;
+        } catch (MessagingException | IOException e) {
+            throw new MailException("Could not load message " + uid + ": " + e.getMessage(), e);
         } finally {
             closeQuietly(folder);
         }

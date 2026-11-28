@@ -1,0 +1,220 @@
+/*
+ * Linear-inspired look: grey app background, white content card, dense lists,
+ * quiet secondary text, one accent colour for selection. Light theme for now.
+ */
+
+.root {
+    -fx-font-family: "Inter";
+    -fx-font-size: 13px;
+
+    -kd-bg: #f4f5f8;
+    -kd-card: #ffffff;
+    -kd-border: #e6e7eb;
+    -kd-divider: #eeeff2;
+    -kd-text: #1f2328;
+    -kd-text-2: #6b707a;
+    -kd-text-3: #9a9fa8;
+    -kd-hover: #ebecf0;
+    -kd-selected: #e3e5eb;
+    -kd-accent: #5e6ad2;
+    -kd-accent-soft: #eef0fc;
+}
+
+.app-root {
+    -fx-background-color: -kd-bg;
+}
+
+/* ---- sidebar ---------------------------------------------------------------- */
+
+.sidebar {
+    -fx-padding: 14 8 12 10;
+    -fx-spacing: 2;
+}
+
+.account-label {
+    -fx-font-size: 13px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -kd-text;
+    -fx-padding: 2 8 14 8;
+}
+
+.sidebar-section {
+    -fx-font-size: 11.5px;
+    -fx-text-fill: -kd-text-3;
+    -fx-padding: 6 8 4 8;
+}
+
+.folder-list,
+.message-list {
+    -fx-background-color: transparent;
+    -fx-background-insets: 0;
+    -fx-border-width: 0;
+    -fx-padding: 0;
+}
+
+.folder-list .list-cell {
+    -fx-background-color: transparent;
+    -fx-background-radius: 6;
+    -fx-padding: 5 8;
+}
+
+.folder-list .list-cell:hover {
+    -fx-background-color: -kd-hover;
+}
+
+.folder-list .list-cell:selected {
+    -fx-background-color: -kd-selected;
+}
+
+.folder-name {
+    -fx-text-fill: -kd-text;
+}
+
+.folder-count {
+    -fx-text-fill: -kd-text-3;
+    -fx-font-size: 12px;
+}
+
+/* ---- main card ------------------------------------------------------------- */
+
+.main-card {
+    -fx-background-color: -kd-card;
+    -fx-background-radius: 10;
+    -fx-border-color: -kd-border;
+    -fx-border-radius: 10;
+}
+
+.header-bar {
+    -fx-padding: 11 16;
+    -fx-border-color: transparent transparent -kd-divider transparent;
+}
+
+.crumb {
+    -fx-font-weight: bold;
+    -fx-text-fill: -kd-text;
+}
+
+.status {
+    -fx-font-size: 12px;
+    -fx-text-fill: -kd-text-3;
+}
+
+.split-pane {
+    -fx-background-color: transparent;
+    -fx-background-insets: 0;
+    -fx-padding: 0;
+}
+
+.split-pane > .split-pane-divider {
+    -fx-background-color: -kd-divider;
+    -fx-padding: 0 0.5 0 0.5;
+}
+
+/* ---- message list ---------------------------------------------------------- */
+
+.message-list .list-cell {
+    -fx-background-color: transparent;
+    -fx-padding: 0;
+}
+
+.message-list .item-cell {
+    -fx-padding: 7 14 7 10;
+    -fx-border-color: transparent transparent -kd-divider transparent;
+}
+
+.message-list .item-cell:hover {
+    -fx-background-color: #f7f8fa;
+}
+
+.message-list .item-cell:selected {
+    -fx-background-color: -kd-accent-soft;
+}
+
+.message-list .header-cell {
+    -fx-background-color: #f7f8fa;
+    -fx-padding: 5 14;
+    -fx-border-color: transparent transparent -kd-divider transparent;
+}
+
+.group-label {
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -kd-text;
+}
+
+.group-count {
+    -fx-font-size: 12px;
+    -fx-text-fill: -kd-text-3;
+}
+
+.unread-dot {
+    -fx-min-width: 6;
+    -fx-min-height: 6;
+    -fx-max-width: 6;
+    -fx-max-height: 6;
+    -fx-background-color: -kd-accent;
+    -fx-background-radius: 3;
+}
+
+.sender {
+    -fx-text-fill: -kd-text;
+}
+
+.message-row.unread .sender {
+    -fx-font-weight: bold;
+}
+
+.subject {
+    -fx-font-size: 12px;
+    -fx-text-fill: -kd-text-2;
+    -fx-padding: 0 0 0 12;
+}
+
+.time,
+.marks {
+    -fx-font-size: 11.5px;
+    -fx-text-fill: -kd-text-3;
+}
+
+/* ---- reader ---------------------------------------------------------------- */
+
+.reader {
+    -fx-padding: 20 24 12 24;
+    -fx-spacing: 4;
+}
+
+.reader-empty {
+    -fx-text-fill: -kd-text-3;
+}
+
+.reader-subject {
+    -fx-font-size: 17px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -kd-text;
+    -fx-padding: 0 0 6 0;
+}
+
+.reader-meta {
+    -fx-font-size: 12px;
+    -fx-text-fill: -kd-text-2;
+}
+
+.reader-body {
+    -fx-font-size: 14px;
+    -fx-text-fill: -kd-text;
+    -fx-background-color: transparent;
+    -fx-background-insets: 0;
+    -fx-border-width: 0;
+    -fx-padding: 14 0 0 0;
+}
+
+.reader-body .content {
+    -fx-background-color: transparent;
+    -fx-padding: 0;
+}
+
+.reader-body:focused {
+    -fx-background-color: transparent;
+    -fx-faint-focus-color: transparent;
+    -fx-focus-color: transparent;
+}

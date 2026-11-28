@@ -154,6 +154,11 @@ class SyncServiceTest {
         }
 
         @Override
+        public String fetchBodyText(String folder, long uid) {
+            return "";
+        }
+
+        @Override
         public void close() {
         }
     }

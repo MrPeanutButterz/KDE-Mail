@@ -70,6 +70,8 @@ public final class MailRepository implements AutoCloseable {
                         CONSTRAINT uq_message UNIQUE (folder_id, uid)
                     )""");
             st.execute("CREATE INDEX IF NOT EXISTS idx_message_folder_date ON message(folder_id, sent_at)");
+            // Added in milestone 2: plain text of the body, filled the first time a message is opened.
+            st.execute("ALTER TABLE message ADD COLUMN IF NOT EXISTS body_text VARCHAR");
         }
     }
 
@@ -180,7 +182,7 @@ public final class MailRepository implements AutoCloseable {
     /** Newest messages first, for the message list. */
     public synchronized List<CachedMessage> latest(long folderId, int limit) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement("""
-                SELECT uid, subject, from_addr, sent_at, seen, flagged, has_attachments
+                SELECT uid, subject, from_addr, to_addrs, sent_at, seen, flagged, has_attachments
                 FROM message WHERE folder_id = ?
                 ORDER BY sent_at DESC NULLS LAST, uid DESC
                 LIMIT ?""")) {
@@ -193,6 +195,7 @@ public final class MailRepository implements AutoCloseable {
                             rs.getLong("uid"),
                             rs.getString("subject"),
                             rs.getString("from_addr"),
+                            rs.getString("to_addrs"),
                             rs.getObject("sent_at", OffsetDateTime.class),
                             rs.getBoolean("seen"),
                             rs.getBoolean("flagged"),
@@ -200,6 +203,28 @@ public final class MailRepository implements AutoCloseable {
                 }
                 return out;
             }
+        }
+    }
+
+    /** Cached body text, or null when it hasn't been downloaded yet. */
+    public synchronized String findBodyText(long folderId, long uid) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT body_text FROM message WHERE folder_id = ? AND uid = ?")) {
+            ps.setLong(1, folderId);
+            ps.setLong(2, uid);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getString(1) : null;
+            }
+        }
+    }
+
+    public synchronized void saveBodyText(long folderId, long uid, String text) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "UPDATE message SET body_text = ? WHERE folder_id = ? AND uid = ?")) {
+            ps.setString(1, text);
+            ps.setLong(2, folderId);
+            ps.setLong(3, uid);
+            ps.executeUpdate();
         }
     }
 

@@ -7,6 +7,7 @@ public record CachedMessage(
         long uid,
         String subject,
         String from,
+        String to,
         OffsetDateTime sentAt,
         boolean seen,
         boolean flagged,
