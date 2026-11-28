@@ -67,9 +67,16 @@ public final class HtmlSanitizer {
     /** Dark mode, plain text: our own colours. */
     private static final String DARK_TEXT_STYLE = "html, body { background: #17181b; color: #e6e7ea; } a { color: #9aa2f0; }\n";
 
-    /** Dark mode, HTML mail: keep it on a white sheet with some room around the content. */
-    private static final String DARK_SHEET_STYLE =
-            "html { background: #ffffff; color: #1f2328; } body { padding: 16px 16px 32px 16px; }\n";
+    /**
+     * Dark mode, HTML mail: invert the whole page, then invert images (and anything with an
+     * inline background image) back. #e8e7e4 inverts to the reader's #17181b.
+     */
+    private static final String DARK_SHEET_STYLE = """
+            html { background: #e8e7e4; color: #000000;
+                   -webkit-filter: invert(1) hue-rotate(180deg); filter: invert(1) hue-rotate(180deg); }
+            img, video, picture, [background], [style*="url("] {
+                   -webkit-filter: invert(1) hue-rotate(180deg); filter: invert(1) hue-rotate(180deg); }
+            """;
 
     private static final Pattern CSS_COMMENT = Pattern.compile("(?s)/\\*.*?\\*/");
     private static final Pattern CSS_IMPORT = Pattern.compile("(?i)@import[^;]*;?");
@@ -86,9 +93,9 @@ public final class HtmlSanitizer {
     }
 
     /**
-     * @param dark the app is in dark mode: plain-text mail is shown light-on-dark, HTML mail
-     *             stays on a white sheet (as in most mail apps), because newsletters are
-     *             designed for a light background and become unreadable when inverted
+     * @param dark the app is in dark mode: plain-text mail gets our dark colours; HTML mail is
+     *             "smart inverted" (colours flipped, photos and logos flipped back), the way
+     *             Outlook and Gmail darken newsletters that weren't designed for it
      */
     public static Result render(ParsedMessage message, boolean allowRemoteImages, boolean dark) {
         if (message.html() == null || message.html().isBlank()) {

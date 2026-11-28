@@ -1,5 +1,6 @@
 package com.kdemail.ui;
 
+import atlantafx.base.theme.PrimerDark;
 import atlantafx.base.theme.PrimerLight;
 import com.kdemail.app.MailService;
 import com.kdemail.app.Settings;
@@ -28,7 +29,10 @@ public final class MailApp extends Application {
 
     @Override
     public void start(Stage stage) {
-        Application.setUserAgentStylesheet(new PrimerLight().getUserAgentStylesheet());
+        Settings settings = Settings.loadDefault();
+        Application.setUserAgentStylesheet("dark".equals(settings.get("theme", "light"))
+                ? new PrimerDark().getUserAgentStylesheet()
+                : new PrimerLight().getUserAgentStylesheet());
 
         AccountConfig account;
         try {
@@ -46,7 +50,7 @@ public final class MailApp extends Application {
 
         service = new MailService(account.email(), new ImapMailSource(account), repository,
                 MessageCache.openDefault());
-        window = new MainWindow(service, getHostServices(), Settings.loadDefault());
+        window = new MainWindow(service, getHostServices(), settings);
 
         Scene scene = new Scene(window.root(), 1200, 760);
         scene.getStylesheets().add(

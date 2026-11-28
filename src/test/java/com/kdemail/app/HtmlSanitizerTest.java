@@ -116,12 +116,13 @@ class HtmlSanitizerTest {
     }
 
     @Test
-    void darkModeKeepsHtmlOnAWhiteSheetAndDarkensPlainText() {
+    void darkModeInvertsHtmlButNotImagesAndDarkensPlainText() {
         String html = HtmlSanitizer.render(html("<p>x</p>", Map.of()), false, true).page();
         String text = HtmlSanitizer.render(
                 new ParsedMessage(null, "hi", List.of(), Map.of(), AuthResults.NONE), false, true).page();
 
-        assertTrue(html.contains("html { background: #ffffff;"));
+        assertTrue(html.contains("html { background: #e8e7e4;"));
+        assertTrue(html.contains("img, video, picture, [background], [style*=\"url(\"]"));
         assertTrue(text.contains("background: #17181b"));
     }
 
