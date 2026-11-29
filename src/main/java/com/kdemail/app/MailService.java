@@ -170,8 +170,7 @@ public final class MailService implements AutoCloseable {
                 repository.addToOutbox(accountEmail, draft.subject(), raw, e.getMessage());
                 return new SendResult(false, e.getMessage());
             }
-            saveToSent(raw);
-            return new SendResult(true, null);
+            return new SendResult(true, saveToSent(raw));
         });
     }
 
@@ -307,23 +306,37 @@ public final class MailService implements AutoCloseable {
         });
     }
 
-    /** Copy in the Sent folder. The mail already went out, so a failure here is only logged. */
-    private void saveToSent(byte[] raw) {
+    /**
+     * Copy in the Sent folder, then sync that folder so the list shows it.
+     * The mail already went out, so a failure here is reported, not thrown.
+     *
+     * @return null when the copy is in the cache, otherwise a short reason
+     */
+    private String saveToSent(byte[] raw) {
         if (mailThread.isShutdown()) {
-            return; // closing the app
+            return "the Sent copy wasn't saved"; // closing the app
         }
-        run(() -> {
-            ensureConnected();
-            try {
-                return source.appendToSent(raw);
-            } catch (MailException e) {
-                connected = false;
-                throw e;
-            }
-        }).exceptionally(e -> {
-            LOG.log(System.Logger.Level.WARNING, "Couldn't save a copy in Sent: {0}", e.getMessage());
-            return null;
-        });
+        try {
+            return run(() -> {
+                ensureConnected();
+                String folder;
+                try {
+                    folder = source.appendToSent(raw);
+                } catch (MailException e) {
+                    connected = false;
+                    throw e;
+                }
+                if (folder == null) {
+                    return "this server has no Sent folder";
+                }
+                SyncReport.FolderResult synced = sync.syncFolder(folder);
+                return synced.error() == null ? null : "saved on the server, press F5 to see it";
+            }).join();
+        } catch (CompletionException e) {
+            Throwable cause = e.getCause() == null ? e : e.getCause();
+            LOG.log(System.Logger.Level.WARNING, "Couldn't save a copy in Sent: {0}", cause.getMessage());
+            return cause.getMessage() == null ? "the Sent copy wasn't saved" : cause.getMessage();
+        }
     }
 
     private void ensureConnected() throws MailException {

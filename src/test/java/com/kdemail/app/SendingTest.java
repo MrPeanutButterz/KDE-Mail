@@ -68,8 +68,8 @@ class SendingTest {
             MailService.SendResult r = service.send(draft("jane@example.com")).get();
 
             assertTrue(r.sent());
+            assertEquals(null, r.problem());
             assertEquals(1, smtp.sent.size());
-            service.outboxCount().get(); // runs after the Sent copy on the mail thread
             assertEquals(smtp.sent, imap.appended);
         }
     }

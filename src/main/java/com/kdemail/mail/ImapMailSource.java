@@ -231,11 +231,19 @@ public final class ImapMailSource implements MailSource {
                     }
                 }
             }
-            if (byName == null && names.contains(f.getName().toLowerCase(java.util.Locale.ROOT))) {
+            if (byName == null && names.contains(leafName(f))) {
                 byName = f;
             }
         }
         return byName;
+    }
+
+    /** "Sent", "INBOX.Sent" and "INBOX/Sent" all match the name "sent". */
+    private static String leafName(Folder f) {
+        String name = f.getFullName();
+        int cut = Math.max(name.lastIndexOf('.'), name.lastIndexOf('/'));
+        String leaf = cut >= 0 && cut < name.length() - 1 ? name.substring(cut + 1) : name;
+        return leaf.toLowerCase(java.util.Locale.ROOT);
     }
 
     private static MessageHeader toHeader(long uid, Message m) throws MessagingException {

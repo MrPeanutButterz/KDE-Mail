@@ -230,7 +230,8 @@ final class ComposeWindow {
             }
             closed = true;
             stage.close();
-            onDone.accept(result.sent() ? "Message sent"
+            onDone.accept(result.sent()
+                    ? (result.problem() == null ? "Message sent" : "Message sent, but no copy in Sent · " + result.problem())
                     : "Couldn't send now, waiting in the Outbox · " + result.problem());
         }));
     }
