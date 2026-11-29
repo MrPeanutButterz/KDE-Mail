@@ -8,6 +8,10 @@ A desktop email client in Java for **TransIP mail**. It talks straight to TransI
 
 Milestones 1–8 of the spec (installers still to come): IMAP sync, H2 cache, a Linear-style desktop window, live mail, safe HTML, sending, several TransIP mailboxes with passwords in the OS keychain, and search and organising.
 
+**One window**
+
+Everything happens in the main window, Linear-style: writing a message opens on the right where the reader was (the list stays in view), Drafts show in the list, Settings is a page, and confirmations or the folder picker are cards over the window. The only exception is choosing or saving a file, which uses your operating system's own file dialog.
+
 **Window (milestone 2)**
 
 - Grey sidebar with your folders (Inbox first) and unread counts
@@ -29,14 +33,14 @@ Milestones 1–8 of the spec (installers still to come): IMAP sync, H2 cache, a 
 **Writing and sending (milestone 6)**
 
 - **New message** in the sidebar or `C`; **Reply** `R`, **Reply all** `A`, **Forward** `F`, or the buttons above an open message
-- Compose window in the same style: To, Cc, Subject, plain-text body, attachments; `Ctrl+Enter` (`Cmd+Enter`) sends, `Esc` closes and asks first if you wrote something
+- Writing happens on the right, in place of the reader: To, Cc, Subject, plain-text body, attachments; `Ctrl+Enter` (`Cmd+Enter`) sends, `Esc` or × closes and keeps it as a draft. Opening another message while writing also keeps the draft
 - Replies quote the original and keep the thread (`In-Reply-To`, `References`); Reply all leaves you out; Forward includes the attachments
 - Addresses are checked before sending, so a typo is caught instead of bouncing
 - Sent over SMTP with TLS: port 587 must upgrade with STARTTLS, port 465 is TLS from the start; plain-text sending is never allowed
 - A copy goes into your Sent folder (found by its IMAP `\Sent` flag or its name)
 - Server unreachable? The message waits in the **Outbox** (shown in the header) and is sent automatically when you're back online, or when you click it
 - Set `name=` in `account.properties` to choose the name people see
-- **Drafts**: saved locally three seconds after you stop typing, so nothing is lost if the app crashes. Closing the window (or `Esc`) keeps it as a draft and puts a copy in the server's Drafts folder, so your phone sees it too; **Discard** throws it away; sending removes it. Continue one via **Drafts** in the sidebar, or open a draft from another device in the Drafts folder and click **Edit draft**
+- **Drafts**: saved locally three seconds after you stop typing, so nothing is lost if the app crashes. Closing (×, `Esc`, or opening something else) keeps it as a draft and puts a copy in the server's Drafts folder, so your phone sees it too; **Discard** throws it away; sending removes it. **Drafts** in the sidebar lists them in the message list; pick one to continue. A draft from another device in the Drafts folder gets **Edit draft**
 
 **Safe HTML and attachments (milestone 5)**
 
@@ -72,9 +76,9 @@ mvn test
 mvn javafx:run
 ```
 
-The first time, KDE Mail asks for your TransIP mailbox: email address, the name people should see, and the password. It logs in to IMAP and SMTP before saving, so a wrong password is caught straight away. The TransIP servers are built in (IMAP `imap.transip.email` on 993 and SMTP `smtp.transip.email` on 465, both SSL, with your address as the username); they're under **Server settings** in case TransIP ever changes them.
+The first time, KDE Mail opens on a welcome screen that asks for your TransIP mailbox: email address, the name people should see, and the password. It logs in to IMAP and SMTP before saving, so a wrong password is caught straight away. The TransIP servers are built in (IMAP `imap.transip.email` on 993 and SMTP `smtp.transip.email` on 465, both SSL, with your address as the username); they're under **Server settings** in case TransIP ever changes them.
 
-**Several mailboxes**: add more via the mailbox menu at the top of the sidebar (**Add mailbox…**). Switch with that menu or `Ctrl+1` … `Ctrl+9` (`Cmd` on macOS). Every mailbox gets live mail, not just the one on screen; new mail elsewhere shows as a toast with the address. **Manage mailboxes…** renames one, changes its password, or removes it from this computer (cached mail, drafts, outbox and saved password; nothing on TransIP is touched). KDE Mail opens the mailbox you used last.
+**Several mailboxes**: add more via the mailbox menu at the top of the sidebar (**Add mailbox…**). Switch with that menu or `Ctrl+1` … `Ctrl+9` (`Cmd` on macOS). Every mailbox gets live mail, not just the one on screen; new mail elsewhere shows as a toast with the address. **Settings…** (in the same menu) renames one, sets a new password, or removes it from this computer (cached mail, drafts, outbox and saved password; nothing on TransIP is touched). KDE Mail opens the mailbox you used last.
 
 **Passwords** are kept in your operating system's keychain: Windows Credential Manager, the macOS Keychain, or GNOME Secret Service / KWallet on Linux. Never in a file. On a computer without a keychain, KDE Mail keeps them until you close it and asks again next time.
 
@@ -108,7 +112,7 @@ src/main/java/com/kdemail/
             FolderOrder        Inbox first, display names
             HtmlSanitizer      jsoup allow-list, image blocking, CSP page
             Replies            Reply / Reply all / Forward drafts
-  ui/       MailApp            JavaFX app; MainWindow, ReaderPane, ComposeWindow, DraftsWindow, MailboxDialog, MailboxesWindow, MoveDialog, FolderCell, MessageCell, DesktopNotifier
+  ui/       MailApp            JavaFX app; MainWindow, ReaderPane, ComposeView, DraftsList, SettingsPage, MailboxForm, Overlay, MovePalette, FolderCell, MessageCell, DesktopNotifier
 src/main/resources/com/kdemail/ui/linear.css   the Linear-style theme
   Launcher.java                desktop entry point
   Main.java                    console run: sync, then print the newest inbox messages

@@ -532,3 +532,121 @@
 .root.dark .toast-undo {
     -fx-text-fill: #4d55b8;
 }
+
+/* ---- one window: cards, inline compose, settings, start screens ------------ */
+
+.overlay-backdrop {
+    -fx-background-color: rgba(15, 16, 17, 0.32);
+}
+
+.root.dark .overlay-backdrop {
+    -fx-background-color: rgba(0, 0, 0, 0.55);
+}
+
+.overlay-card {
+    -fx-background-color: -kd-card;
+    -fx-background-radius: 10;
+    -fx-border-color: -kd-border;
+    -fx-border-radius: 10;
+    -fx-padding: 18 20 16 20;
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.22), 28, 0, 0, 8);
+}
+
+.overlay-title {
+    -fx-font-size: 15px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -kd-text;
+}
+
+.overlay-text {
+    -fx-font-size: 13px;
+    -fx-text-fill: -kd-text-2;
+}
+
+.compose-inline {
+    -fx-padding: 4 20 14 20;
+}
+
+.compose-titlebar {
+    -fx-padding: 10 0 6 0;
+}
+
+.compose-title {
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -kd-text-3;
+}
+
+.compose-close {
+    -fx-background-color: transparent;
+    -fx-background-radius: 6;
+    -fx-border-width: 0;
+    -fx-padding: 0 8;
+    -fx-font-size: 16px;
+    -fx-text-fill: -kd-text-3;
+    -fx-cursor: hand;
+}
+
+.compose-close:hover {
+    -fx-background-color: -kd-hover;
+    -fx-text-fill: -kd-text;
+}
+
+.settings-scroll,
+.settings-scroll > .viewport {
+    -fx-background-color: -kd-card;
+    -fx-background-insets: 0;
+}
+
+.settings-page {
+    -fx-padding: 28 32 40 32;
+}
+
+.settings-title {
+    -fx-font-size: 20px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -kd-text;
+}
+
+.settings-section {
+    -fx-font-size: 13px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -kd-text;
+    -fx-padding: 0 0 0 0;
+}
+
+.settings-row {
+    -fx-padding: 8 10;
+    -fx-background-color: -kd-soft-bg;
+    -fx-background-radius: 8;
+}
+
+.settings-name {
+    -fx-font-weight: bold;
+}
+
+.shortcut-key {
+    -fx-font-family: "JetBrains Mono", "Menlo", "Consolas", monospace;
+    -fx-font-size: 12px;
+    -fx-text-fill: -kd-text;
+    -fx-background-color: -kd-soft-bg;
+    -fx-background-radius: 4;
+    -fx-padding: 1 6;
+}
+
+.danger-text {
+    -fx-text-fill: -kd-warn;
+}
+
+.start-card {
+    -fx-background-color: -kd-card;
+    -fx-background-radius: 12;
+    -fx-border-color: -kd-border;
+    -fx-border-radius: 12;
+    -fx-padding: 28 32;
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.08), 24, 0, 0, 6);
+}
+
+.mailbox-form {
+    -fx-pref-width: 480;
+}

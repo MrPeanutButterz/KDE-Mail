@@ -11,15 +11,18 @@ import com.kdemail.mail.IdleWatcher;
 import com.kdemail.store.MailRepository;
 import com.kdemail.store.MessageCache;
 import javafx.application.Application;
-import javafx.application.Platform;
 import javafx.scene.Scene;
-import javafx.scene.control.Alert;
+import javafx.scene.Node;
+import javafx.scene.control.Label;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Objects;
-import java.util.Optional;
+import java.util.Iterator;
 
 /**
  * The desktop app. On start it opens every saved TransIP mailbox (asking for a password
@@ -31,65 +34,97 @@ public final class MailApp extends Application {
     private MailRepository repository;
     private Accounts accounts;
     private MainWindow window;
+    private Settings settings;
+    private Scene scene;
+    private boolean dark;
 
     @Override
     public void start(Stage stage) {
-        Settings settings = Settings.loadDefault();
-        boolean dark = "dark".equals(settings.get("theme", "light"));
+        settings = Settings.loadDefault();
+        dark = "dark".equals(settings.get("theme", "light"));
         Application.setUserAgentStylesheet(dark
                 ? new PrimerDark().getUserAgentStylesheet()
                 : new PrimerLight().getUserAgentStylesheet());
 
-        PasswordStore passwords = new PasswordStore();
-        try {
-            repository = MailRepository.openDefault();
-            accounts = new Accounts(repository, MessageCache.openDefault(), passwords);
-            moveOldAccountFile(passwords);
-            openSavedMailboxes(dark);
-        } catch (Exception e) {
-            Alert alert = new Alert(Alert.AlertType.ERROR, String.valueOf(e.getMessage()));
-            alert.setHeaderText("KDE Mail can't start");
-            alert.showAndWait();
-            Platform.exit();
-            return;
-        }
-
-        if (accounts.sessions().isEmpty()) {
-            Optional<MailboxDialog.Result> first = MailboxDialog.add(null, dark, passwords.persistent());
-            if (first.isEmpty()) {
-                Platform.exit();
-                return;
-            }
-            try {
-                accounts.add(first.get().mailbox(), first.get().password());
-            } catch (Exception e) {
-                Alert alert = new Alert(Alert.AlertType.ERROR, String.valueOf(e.getMessage()));
-                alert.setHeaderText("Couldn't save the mailbox");
-                alert.showAndWait();
-                Platform.exit();
-                return;
-            }
-        }
-
-        String last = settings.get("mailbox", "");
-        Accounts.Session first = accounts.sessions().stream()
-                .filter(s -> s.mailbox().email().equals(last))
-                .findFirst()
-                .orElse(accounts.sessions().get(0));
-        window = new MainWindow(accounts, first, getHostServices(), settings);
-
-        Scene scene = new Scene(window.root(), 1200, 760);
+        // One window for everything: first the start screens (if needed), then the mail.
+        scene = new Scene(new StackPane(), 1200, 760);
         scene.getStylesheets().add(
                 Objects.requireNonNull(MailApp.class.getResource("linear.css")).toExternalForm());
-        window.installShortcuts(scene);
-        window.initTheme(scene);
-
         stage.setTitle("KDE Mail");
         stage.setMinWidth(820);
         stage.setMinHeight(480);
         stage.setScene(scene);
         stage.show();
 
+        PasswordStore passwords = new PasswordStore();
+        Iterator<Mailbox> saved;
+        try {
+            repository = MailRepository.openDefault();
+            accounts = new Accounts(repository, MessageCache.openDefault(), passwords);
+            moveOldAccountFile(passwords);
+            saved = accounts.saved().iterator();
+        } catch (Exception e) {
+            showStartPage(errorCard("KDE Mail can't start", String.valueOf(e.getMessage())));
+            return;
+        }
+        openNext(saved);
+    }
+
+    /**
+     * Opens the saved mailboxes one by one. A mailbox whose password isn't in the keychain gets
+     * a password screen (it can be skipped); with none at all, the welcome screen asks for one.
+     */
+    private void openNext(Iterator<Mailbox> saved) {
+        PasswordStore passwords = accounts.passwords();
+        while (saved.hasNext()) {
+            Mailbox m = saved.next();
+            char[] pw = passwords.get(m.email());
+            if (pw != null) {
+                accounts.open(m, pw);
+                continue;
+            }
+            MailboxForm form = new MailboxForm(m, "Password for " + m.email(),
+                    "KDE Mail needs the password of " + m.email() + " to open it.", passwords.persistent(),
+                    "Skip for now", () -> openNext(saved), r -> {
+                        passwords.put(m.email(), r.password());
+                        accounts.open(m, r.password());
+                        openNext(saved);
+                    });
+            showStartPage(form.node());
+            form.focus();
+            return;
+        }
+        if (accounts.sessions().isEmpty()) {
+            MailboxForm welcome = new MailboxForm(null, "Welcome to KDE Mail",
+                    "Add your TransIP mailbox to get started. " + (passwords.persistent()
+                            ? "Your password is kept in your computer's keychain, never in a file."
+                            : "No keychain was found on this computer: the password is kept until you close KDE Mail."),
+                    passwords.persistent(), null, null, r -> {
+                        try {
+                            accounts.add(r.mailbox(), r.password());
+                            openMail();
+                        } catch (Exception e) {
+                            showStartPage(errorCard("Couldn't save the mailbox", String.valueOf(e.getMessage())));
+                        }
+                    });
+            showStartPage(welcome.node());
+            welcome.focus();
+            return;
+        }
+        openMail();
+    }
+
+    /** The mail itself, in the same window. */
+    private void openMail() {
+        String last = settings.get("mailbox", "");
+        Accounts.Session first = accounts.sessions().stream()
+                .filter(s -> s.mailbox().email().equals(last))
+                .findFirst()
+                .orElse(accounts.sessions().get(0));
+        window = new MainWindow(accounts, first, getHostServices(), settings);
+        scene.setRoot(window.root());
+        window.installShortcuts(scene);
+        window.initTheme(scene);
         window.start();
 
         // Live mail: every mailbox gets its own IDLE connection on its inbox.
@@ -105,6 +140,29 @@ public final class MailApp extends Application {
                 w.onLiveState(session, state, detail);
             }
         });
+    }
+
+    /** A start screen: one centred card on the app background. */
+    private void showStartPage(Node content) {
+        VBox card = new VBox(content);
+        card.getStyleClass().add("start-card");
+        card.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        StackPane page = new StackPane(card);
+        page.getStyleClass().add("app-root");
+        if (dark) {
+            page.getStyleClass().add("dark");
+        }
+        scene.setRoot(page);
+    }
+
+    private static Node errorCard(String title, String text) {
+        Label t = new Label(title);
+        t.getStyleClass().add("reader-subject");
+        Label body = new Label(text);
+        body.getStyleClass().add("reader-meta");
+        body.setWrapText(true);
+        body.setMaxWidth(440);
+        return new VBox(10, t, body);
     }
 
     /**
@@ -123,24 +181,6 @@ public final class MailApp extends Application {
         String env = System.getenv(AccountConfig.PASSWORD_ENV);
         if (env != null && !env.isBlank()) {
             passwords.put(m.email(), env.toCharArray());
-        }
-    }
-
-    /** Opens each saved mailbox; one whose password isn't known is asked for (or skipped). */
-    private void openSavedMailboxes(boolean dark) throws Exception {
-        PasswordStore passwords = accounts.passwords();
-        for (Mailbox m : accounts.saved()) {
-            char[] pw = passwords.get(m.email());
-            if (pw == null) {
-                Optional<MailboxDialog.Result> r = MailboxDialog.password(null, dark, m,
-                        "KDE Mail needs the password of " + m.email() + " to open it.", passwords.persistent());
-                if (r.isEmpty()) {
-                    continue; // skipped for now; it opens next time
-                }
-                pw = r.get().password();
-                passwords.put(m.email(), pw);
-            }
-            accounts.open(m, pw);
         }
     }
 

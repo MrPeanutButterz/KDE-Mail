@@ -4,7 +4,7 @@ import com.kdemail.app.Accounts;
 import com.kdemail.config.Mailbox;
 import javafx.application.Platform;
 import javafx.geometry.Pos;
-import javafx.scene.Scene;
+import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.PasswordField;
@@ -17,26 +17,24 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
-import javafx.stage.Modality;
-import javafx.stage.Stage;
-import javafx.stage.Window;
 
-import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.function.Consumer;
 
 /**
- * Adds a TransIP mailbox, or asks for a password again. Only the address and password are
- * needed; the TransIP servers are filled in under "Server settings" in case they ever
- * change. "Add" first logs in to IMAP and SMTP, so a wrong password is caught right here.
+ * Adds a TransIP mailbox, or asks for a password again, as part of the main window (the
+ * first start, the Settings page). Only the address and password are needed; the TransIP
+ * servers are filled in under "Server settings". Add logs in to IMAP and SMTP first, so a
+ * wrong password is caught right here.
  */
-final class MailboxDialog {
+final class MailboxForm {
 
     /** What was entered and checked. */
     record Result(Mailbox mailbox, char[] password) {
     }
 
-    private final Stage stage = new Stage();
+    private final VBox root;
     private final TextField email = new TextField();
     private final TextField name = new TextField();
     private final PasswordField password = new PasswordField();
@@ -46,14 +44,21 @@ final class MailboxDialog {
     private final TextField smtpPort = new TextField();
     private final Label error = new Label();
     private final Button ok = new Button();
-    private Result result;
+    private final boolean adding;
+    private final Consumer<Result> onDone;
     private boolean checking;
 
     /**
-     * @param existing a mailbox whose password is asked again (fields locked), or null to add one
-     * @param reason   a line explaining why the dialog is shown, or null
+     * @param existing  a mailbox whose password is asked again (address locked), or null to add one
+     * @param heading   the form's title
+     * @param reason    a line explaining why it's shown, or null
+     * @param cancelText label of the cancel button, or null for none (first start)
+     * @param onCancel  run on cancel (ignored without a cancel button)
      */
-    private MailboxDialog(Window owner, boolean dark, Mailbox existing, String reason, boolean persistentPasswords) {
+    MailboxForm(Mailbox existing, String heading, String reason, boolean persistentPasswords,
+                String cancelText, Runnable onCancel, Consumer<Result> onDone) {
+        this.adding = existing == null;
+        this.onDone = onDone;
         Mailbox m = existing != null ? existing : Mailbox.transip("", "");
         email.setText(m.email());
         name.setText(m.displayName());
@@ -64,12 +69,12 @@ final class MailboxDialog {
         email.setPromptText("you@yourdomain.nl");
         name.setPromptText("Shown to the people you write to");
         password.setPromptText("Mailbox password");
-        if (existing != null) {
+        if (!adding) {
             email.setEditable(false);
             name.setEditable(false);
         }
 
-        Label title = new Label(existing == null ? "Add a TransIP mailbox" : "Password for " + existing.email());
+        Label title = new Label(heading);
         title.getStyleClass().add("reader-subject");
         Label explain = new Label(reason != null ? reason
                 : persistentPasswords
@@ -96,60 +101,47 @@ final class MailboxDialog {
         GridPane.setHgrow(imapHost, Priority.ALWAYS);
         TitledPane advanced = new TitledPane("Server settings (TransIP)", server);
         advanced.setExpanded(false);
-        advanced.setVisible(existing == null);
-        advanced.setManaged(existing == null);
+        advanced.setVisible(adding);
+        advanced.setManaged(adding);
 
         error.getStyleClass().add("compose-error");
         error.setWrapText(true);
-        ok.setText(existing == null ? "Add" : "Continue");
+        ok.setText(adding ? "Add mailbox" : "Continue");
         ok.getStyleClass().addAll("accent", "compose-send");
         ok.setOnAction(e -> submit());
-        Button cancel = new Button("Cancel");
-        cancel.getStyleClass().add("compose-secondary");
-        cancel.setOnAction(e -> stage.close());
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox footer = new HBox(8, spacer, cancel, ok);
+        HBox footer = new HBox(8, spacer);
+        if (cancelText != null) {
+            Button cancel = new Button(cancelText);
+            cancel.getStyleClass().add("compose-secondary");
+            cancel.setOnAction(e -> {
+                if (!checking && onCancel != null) {
+                    onCancel.run();
+                }
+            });
+            footer.getChildren().add(cancel);
+        }
+        footer.getChildren().add(ok);
         footer.setAlignment(Pos.CENTER_RIGHT);
 
-        VBox content = new VBox(14, title, explain, form, advanced, error, footer);
-        content.getStyleClass().addAll("compose", "mailbox-dialog");
-        if (dark) {
-            content.getStyleClass().add("dark");
-        }
-        Scene scene = new Scene(content, 480, existing == null ? 440 : 300);
-        scene.getStylesheets().add(stylesheet());
-        scene.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
+        root = new VBox(14, title, explain, form, advanced, error, footer);
+        root.getStyleClass().add("mailbox-form");
+        root.setMaxWidth(520);
+        root.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
             if (e.getCode() == KeyCode.ENTER) {
                 submit();
                 e.consume();
-            } else if (e.getCode() == KeyCode.ESCAPE) {
-                stage.close();
-                e.consume();
             }
         });
-        stage.setTitle(existing == null ? "Add mailbox" : "Password");
-        if (owner != null) {
-            stage.initOwner(owner);
-        }
-        stage.initModality(Modality.APPLICATION_MODAL);
-        stage.setScene(scene);
-        stage.setOnShown(e -> (existing == null ? email : password).requestFocus());
     }
 
-    /** Asks for a new mailbox and checks it. Empty when cancelled. */
-    static Optional<Result> add(Window owner, boolean dark, boolean persistentPasswords) {
-        MailboxDialog d = new MailboxDialog(owner, dark, null, null, persistentPasswords);
-        d.stage.showAndWait();
-        return Optional.ofNullable(d.result);
+    Node node() {
+        return root;
     }
 
-    /** Asks for the password of a saved mailbox (not in the keychain, or rejected) and checks it. */
-    static Optional<Result> password(Window owner, boolean dark, Mailbox mailbox, String reason,
-                                     boolean persistentPasswords) {
-        MailboxDialog d = new MailboxDialog(owner, dark, mailbox, reason, persistentPasswords);
-        d.stage.showAndWait();
-        return Optional.ofNullable(d.result);
+    void focus() {
+        Platform.runLater(() -> (adding ? email : password).requestFocus());
     }
 
     private void submit() {
@@ -189,14 +181,13 @@ final class MailboxDialog {
         }).whenComplete((v, err) -> Platform.runLater(() -> {
             checking = false;
             ok.setDisable(false);
-            ok.setText(email.isEditable() ? "Add" : "Continue");
+            ok.setText(adding ? "Add mailbox" : "Continue");
             if (err != null) {
                 Throwable t = err instanceof CompletionException && err.getCause() != null ? err.getCause() : err;
                 error.setText("Couldn't log in: " + t.getMessage());
                 return;
             }
-            result = new Result(m, pw);
-            stage.close();
+            onDone.accept(new Result(m, pw));
         }));
     }
 
@@ -205,9 +196,5 @@ final class MailboxDialog {
         l.getStyleClass().add("compose-label");
         l.setMinWidth(64);
         return l;
-    }
-
-    private static String stylesheet() {
-        return java.util.Objects.requireNonNull(MailboxDialog.class.getResource("linear.css")).toExternalForm();
     }
 }

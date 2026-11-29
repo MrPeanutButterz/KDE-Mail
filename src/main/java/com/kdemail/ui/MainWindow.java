@@ -108,7 +108,19 @@ final class MainWindow {
     }
 
     // live mail (milestone 4)
-    private final StackPane overlay = new StackPane();
+    private final StackPane layers = new StackPane();
+    /** Confirmations and pickers are cards on top of the window, never separate windows. */
+    private final Overlay sheet = new Overlay();
+    /** Right side: the reader, or a message being written. */
+    private final StackPane rightPane = new StackPane();
+    /** Left side of the split: the message list, or the drafts. */
+    private final StackPane listPane = new StackPane();
+    private final DraftsList draftsList;
+    private final SettingsPage settingsPage;
+    private VBox mailCard;
+    private ComposeView composeView;
+    private Long composeDraftId;
+    private boolean draftsMode;
     private final Label liveLabel = new Label();
     private final Label toast = new Label();
     private final PauseTransition toastTimer = new PauseTransition(Duration.seconds(4));
@@ -122,14 +134,46 @@ final class MainWindow {
         for (Accounts.Session s : accounts.sessions()) {
             live.put(s, new Live());
         }
-        this.reader = new ReaderPane(service, host);
+        this.reader = new ReaderPane(service, host, sheet);
+        this.draftsList = new DraftsList(sheet, this::openDraft, this::refreshDrafts);
+        this.settingsPage = new SettingsPage(accounts, sheet, new SettingsPage.Callbacks() {
+            @Override
+            public void added(Accounts.Session s) {
+                mailboxAdded(s);
+            }
+
+            @Override
+            public void replaced(Accounts.Session old, Accounts.Session now) {
+                mailboxReplaced(old, now);
+            }
+
+            @Override
+            public void removed(Accounts.Session s) {
+                mailboxRemoved(s);
+            }
+
+            @Override
+            public void toggleTheme() {
+                MainWindow.this.toggleTheme();
+            }
+
+            @Override
+            public boolean dark() {
+                return theme == Theme.DARK;
+            }
+
+            @Override
+            public void back() {
+                showMail();
+            }
+        });
         reader.setActions(() -> reply(false), () -> reply(true), this::forward, this::editServerDraft);
         reader.setOrganizeActions(this::archive, this::trash, this::toggleRead, this::toggleStar, this::moveTo);
         build();
     }
 
     Parent root() {
-        return overlay;
+        return layers;
     }
 
     /** Shows the cache first, then syncs with the server; other mailboxes sync in the background. */
@@ -150,6 +194,14 @@ final class MainWindow {
     void switchTo(Accounts.Session s) {
         if (s == current) {
             return;
+        }
+        if (!closeCompose()) {
+            showToast("Still sending the message you wrote\u2026");
+            return;
+        }
+        if (draftsMode) {
+            draftsMode = false;
+            listPane.getChildren().setAll(messageList);
         }
         current = s;
         service = s.service();
@@ -176,7 +228,7 @@ final class MainWindow {
     }
 
     private void rebuildAccountMenu() {
-        accountMenu.setText(current.mailbox().label());
+        accountMenu.setText(current == null ? "KDE Mail" : current.mailbox().label());
         accountMenu.getItems().clear();
         int n = 1;
         for (Accounts.Session s : accounts.sessions()) {
@@ -188,77 +240,57 @@ final class MainWindow {
             n++;
         }
         MenuItem add = new MenuItem("Add mailbox\u2026");
-        add.setOnAction(e -> addMailbox());
-        MenuItem manage = new MenuItem("Manage mailboxes\u2026");
-        manage.setOnAction(e -> manageMailboxes());
-        accountMenu.getItems().addAll(new SeparatorMenuItem(), add, manage);
+        add.setOnAction(e -> showSettings(true));
+        MenuItem settingsItem = new MenuItem("Settings\u2026");
+        settingsItem.setOnAction(e -> showSettings(false));
+        accountMenu.getItems().addAll(new SeparatorMenuItem(), add, settingsItem);
     }
 
-    private void addMailbox() {
-        if (scene == null) {
-            return;
-        }
-        MailboxDialog.add(scene.getWindow(), theme == Theme.DARK, accounts.passwords().persistent()).ifPresent(r -> {
-            try {
-                Accounts.Session s = accounts.add(r.mailbox(), r.password());
-                mailboxAdded(s);
-            } catch (Exception e) {
-                showToast("Couldn't save the mailbox: " + e.getMessage());
-            }
-        });
+    // ---- pages: mail and settings ------------------------------------------------------
+
+    /** Settings fill the main card; the sidebar stays. */
+    void showSettings(boolean addMailbox) {
+        closeCompose();
+        settingsPage.show(addMailbox, false);
+        root.setCenter(settingsPage.node());
+        BorderPane.setMargin(settingsPage.node(), new Insets(8, 8, 8, 0));
     }
 
-    private void manageMailboxes() {
-        if (scene == null) {
+    private void showMail() {
+        root.setCenter(mailCard);
+        messageList.requestFocus();
+    }
+
+    private void mailboxReplaced(Accounts.Session old, Accounts.Session now) {
+        live.remove(old);
+        live.put(now, new Live());
+        if (current == old) {
+            current = null;
+            switchTo(now);
+        } else {
+            rebuildAccountMenu();
+            syncInBackground(now);
+        }
+    }
+
+    private void mailboxRemoved(Accounts.Session s) {
+        live.remove(s);
+        if (current != s) {
+            rebuildAccountMenu();
             return;
         }
-        new MailboxesWindow(accounts, scene.getWindow(), theme == Theme.DARK, new MailboxesWindow.Callbacks() {
-            @Override
-            public void added(Accounts.Session s) {
-                mailboxAdded(s);
-            }
-
-            @Override
-            public void replaced(Accounts.Session old, Accounts.Session now) {
-                live.remove(old);
-                live.put(now, new Live());
-                if (current == old) {
-                    current = null;
-                    switchTo(now);
-                } else {
-                    rebuildAccountMenu();
-                    syncInBackground(now);
-                }
-            }
-
-            @Override
-            public void removed(Accounts.Session s) {
-                live.remove(s);
-                if (current != s) {
-                    rebuildAccountMenu();
-                    return;
-                }
-                List<Accounts.Session> left = accounts.sessions();
-                if (!left.isEmpty()) {
-                    current = null;
-                    switchTo(left.get(0));
-                    return;
-                }
-                // The last one is gone: ask for a new mailbox, or quit.
-                java.util.Optional<MailboxDialog.Result> r = MailboxDialog.add(scene.getWindow(),
-                        theme == Theme.DARK, accounts.passwords().persistent());
-                if (r.isEmpty()) {
-                    Platform.exit();
-                    return;
-                }
-                try {
-                    current = null;
-                    mailboxAdded(accounts.add(r.get().mailbox(), r.get().password()));
-                } catch (Exception e) {
-                    Platform.exit();
-                }
-            }
-        }).show();
+        List<Accounts.Session> left = accounts.sessions();
+        if (!left.isEmpty()) {
+            current = null;
+            switchTo(left.get(0));
+            showSettings(false); // stay on the settings page
+            return;
+        }
+        // The last one is gone: Settings asks for a new mailbox, with no way back until there is one.
+        current = null;
+        rebuildAccountMenu();
+        settingsPage.show(true, true);
+        root.setCenter(settingsPage.node());
     }
 
     private void mailboxAdded(Accounts.Session s) {
@@ -321,6 +353,9 @@ final class MainWindow {
                 e.consume();
                 return;
             }
+            if (sheet.isOpen()) {
+                return; // a card is open: it handles its own keys
+            }
             if (e.isShortcutDown() && !e.isShiftDown() && e.getCode().isDigitKey()) {
                 int index = e.getCode().getCode() - KeyCode.DIGIT1.getCode(); // Ctrl+1 = first mailbox
                 List<Accounts.Session> all = accounts.sessions();
@@ -333,8 +368,8 @@ final class MainWindow {
             if (e.getTarget() instanceof TextInputControl t && t.isEditable()) {
                 return;
             }
-            if (e.isShortcutDown() || e.isAltDown()) {
-                return;
+            if (e.isShortcutDown() || e.isAltDown() || root.getCenter() != mailCard) {
+                return; // single-letter keys only act on the mail view
             }
             if (e.getCode() == KeyCode.J) {
                 moveSelection(1);
@@ -376,7 +411,8 @@ final class MainWindow {
         });
         // Characters that need Shift on many keyboards ("#") are matched on the typed character.
         scene.addEventFilter(KeyEvent.KEY_TYPED, e -> {
-            if (e.getTarget() instanceof TextInputControl t && t.isEditable()) {
+            if (sheet.isOpen() || root.getCenter() != mailCard
+                    || e.getTarget() instanceof TextInputControl t && t.isEditable()) {
                 return;
             }
             if ("#".equals(e.getCharacter())) {
@@ -397,6 +433,7 @@ final class MainWindow {
         root.setLeft(buildSidebar());
 
         VBox card = new VBox(buildHeader(), buildContent());
+        mailCard = card;
         card.getStyleClass().add("main-card");
         VBox.setVgrow(card.getChildren().get(1), Priority.ALWAYS);
         BorderPane.setMargin(card, new Insets(8, 8, 8, 0));
@@ -419,7 +456,7 @@ final class MainWindow {
             out.setOnFinished(x -> toastBox.setVisible(false));
             out.play();
         });
-        overlay.getChildren().addAll(root, toastBox);
+        layers.getChildren().addAll(root, toastBox, sheet.node());
     }
 
     private Region buildSidebar() {
@@ -520,10 +557,12 @@ final class MainWindow {
                 menuItem("Reply all      A", () -> reply(true)),
                 menuItem("Forward        F", this::forward)));
 
-        SplitPane split = new SplitPane(messageList, reader.node());
+        listPane.getChildren().setAll(messageList);
+        rightPane.getChildren().setAll(reader.node());
+        SplitPane split = new SplitPane(listPane, rightPane);
         split.setOrientation(Orientation.HORIZONTAL);
         split.setDividerPositions(0.42);
-        SplitPane.setResizableWithParent(messageList, false);
+        SplitPane.setResizableWithParent(listPane, false);
         return split;
     }
 
@@ -538,6 +577,10 @@ final class MainWindow {
     }
 
     private void showFolders(List<FolderState> folders) {
+        if (draftsMode) {
+            folderList.getItems().setAll(folders); // keep showing the drafts
+            return;
+        }
         long keep = currentFolder == null ? -1 : currentFolder.id();
         folderList.getItems().setAll(folders);
         FolderState select = folders.stream().filter(f -> f.id() == keep).findFirst()
@@ -561,6 +604,11 @@ final class MainWindow {
             search.clear(); // a new folder starts unfiltered
         }
         currentFolder = folder;
+        if (draftsMode) {
+            draftsMode = false;
+            listPane.getChildren().setAll(messageList);
+        }
+        showMail();
         service.trashFolder().thenAccept(t -> Platform.runLater(() -> trashName = t));
         crumb.setText(service.accountEmail() + "  ›  " + FolderOrder.displayName(folder.fullName()));
         reader.setDraftMode(false);
@@ -615,6 +663,9 @@ final class MainWindow {
         FolderState folder = currentFolder;
         if (folder == null) {
             return;
+        }
+        if (!closeCompose()) {
+            return; // still sending; the reader comes back when it's done
         }
         currentMessage = m;
         currentMessageFolderId = folder.id();
@@ -700,17 +751,12 @@ final class MainWindow {
             return;
         }
         if (f.fullName().equals(trashName)) {
-            javafx.scene.control.Alert confirm = new javafx.scene.control.Alert(
-                    javafx.scene.control.Alert.AlertType.CONFIRMATION,
-                    "This message is already in Trash. Delete it for good? This can't be undone.",
-                    javafx.scene.control.ButtonType.CANCEL, javafx.scene.control.ButtonType.OK);
-            confirm.setHeaderText("Delete forever?");
-            confirm.initOwner(scene == null ? null : scene.getWindow());
-            if (confirm.showAndWait().filter(b -> b == javafx.scene.control.ButtonType.OK).isEmpty()) {
-                return;
-            }
-            hideAndSelectNext(f, m);
-            svc.trash(f, m.uid()).whenComplete((r, err) -> Platform.runLater(() -> finished(f, m, err, "delete")));
+            sheet.confirm("Delete forever?", "This message is already in Trash. Delete it for good? This can't be undone.",
+                    "Delete forever", true, () -> {
+                        hideAndSelectNext(f, m);
+                        svc.trash(f, m.uid()).whenComplete((r, err) ->
+                                Platform.runLater(() -> finished(f, m, err, "delete")));
+                    });
             return;
         }
         organize("Moved to Trash", (folder, uid) -> svc.trash(folder, uid));
@@ -723,7 +769,7 @@ final class MainWindow {
         }
         MailService svc = service;
         List<FolderState> targets = folderList.getItems().stream().filter(f -> f.id() != from.id()).toList();
-        MoveDialog.pick(scene.getWindow(), theme == Theme.DARK, targets, target ->
+        MovePalette.show(sheet, targets, target ->
                 organize("Moved to " + FolderOrder.displayName(target.fullName()),
                         (f, uid) -> svc.move(f, uid, target.fullName())));
     }
@@ -888,18 +934,46 @@ final class MainWindow {
         compose(draft, null);
     }
 
+    /** Writing happens on the right, where the reader was; whatever was being written is kept as a draft. */
     private void compose(Draft draft, Long draftId) {
-        if (scene == null) {
+        if (current == null) {
             return;
         }
-        new ComposeWindow(service, draft, draftId, scene.getWindow(), theme == Theme.DARK, text -> {
+        if (draftId != null && composeView != null && draftId.equals(composeDraftId)) {
+            composeView.focus(); // already open
+            return;
+        }
+        if (!closeCompose()) {
+            showToast("Still sending the message you wrote\u2026");
+            return;
+        }
+        showMail();
+        ComposeView[] self = new ComposeView[1];
+        ComposeView view = new ComposeView(service, draft, draftId, sheet, () -> {
+            if (composeView == self[0]) {
+                composeView = null;
+                composeDraftId = null;
+                rightPane.getChildren().setAll(reader.node());
+                draftsList.clearSelection();
+            }
+        }, text -> {
             if (text != null) {
                 showToast(text);
             }
             refreshOutbox();
             refreshDrafts();
-            reloadFolders();
-        }).show();
+            refreshFolderCounts();
+        });
+        self[0] = view;
+        composeView = view;
+        composeDraftId = draftId;
+        rightPane.getChildren().setAll(view.node());
+        view.focus();
+    }
+
+    /** Closes the message being written, keeping it as a draft. False while it's being sent. */
+    private boolean closeCompose() {
+        return composeView == null || composeView.closeKeepingDraft();
     }
 
     /** Continues a saved draft. */
@@ -911,9 +985,18 @@ final class MainWindow {
         }));
     }
 
+    /** Drafts in the list pane; picking one continues it on the right. */
     private void showDrafts() {
-        if (scene != null) {
-            new DraftsWindow(service, scene.getWindow(), theme == Theme.DARK, this::openDraft, this::refreshDrafts).show();
+        showMail();
+        draftsMode = true;
+        currentFolder = null;
+        currentMessage = null;
+        folderList.getSelectionModel().clearSelection();
+        crumb.setText((current == null ? "" : current.mailbox().email()) + "  \u203a  Drafts");
+        listPane.getChildren().setAll(draftsList.node());
+        draftsList.show(service);
+        if (composeView == null) {
+            reader.clear();
         }
     }
 
@@ -926,6 +1009,9 @@ final class MainWindow {
     }
 
     private void refreshDrafts() {
+        if (draftsMode) {
+            draftsList.reload();
+        }
         service.draftCount().whenComplete((n, err) -> Platform.runLater(() ->
                 draftsButton.setText(err != null || n == 0 ? "Drafts" : "Drafts  ·  " + n)));
     }
@@ -1041,8 +1127,8 @@ final class MainWindow {
         String text = (count == 1 ? "1 new message" : count + " new messages")
                 + (accounts.sessions().size() > 1 ? " for " + s.mailbox().email() : "");
         showToast(text);
-        boolean focused = overlay.getScene() != null && overlay.getScene().getWindow() != null
-                && overlay.getScene().getWindow().isFocused();
+        boolean focused = layers.getScene() != null && layers.getScene().getWindow() != null
+                && layers.getScene().getWindow().isFocused();
         if (!focused) {
             notifier.notify("KDE Mail", text);
         }

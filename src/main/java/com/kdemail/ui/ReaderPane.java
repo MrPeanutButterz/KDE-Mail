@@ -11,9 +11,7 @@ import javafx.application.HostServices;
 import javafx.application.Platform;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
-import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
-import javafx.scene.control.ButtonType;
 import javafx.scene.control.Label;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
@@ -33,7 +31,6 @@ import java.nio.file.Files;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletionException;
 
@@ -56,6 +53,7 @@ final class ReaderPane {
             "app", "dmg", "pkg", "iso", "docm", "xlsm", "pptm");
 
     private MailService service;
+    private final Overlay overlay;
     private final HostServices host;
 
     private final Label empty = new Label("Select a message");
@@ -91,7 +89,8 @@ final class ReaderPane {
     private boolean dark;
     private boolean remoteImagesShown;
 
-    ReaderPane(MailService service, HostServices host) {
+    ReaderPane(MailService service, HostServices host, Overlay overlay) {
+        this.overlay = overlay;
         this.service = service;
         this.host = host;
 
@@ -298,15 +297,9 @@ final class ReaderPane {
             if (!(lower.startsWith("https:") || lower.startsWith("http:") || lower.startsWith("mailto:"))) {
                 return;
             }
-            Alert confirm = new Alert(Alert.AlertType.CONFIRMATION,
+            overlay.confirm("Open link in your browser?",
                     "This link goes to:\n\n" + location + "\n\nOnly continue if you trust this address.",
-                    ButtonType.CANCEL, ButtonType.OK);
-            confirm.setHeaderText("Open link in your browser?");
-            confirm.initOwner(window());
-            Optional<ButtonType> answer = confirm.showAndWait();
-            if (answer.isPresent() && answer.get() == ButtonType.OK) {
-                host.showDocument(location);
-            }
+                    "Open", false, () -> host.showDocument(location));
         });
     }
 
@@ -350,17 +343,17 @@ final class ReaderPane {
     private void save(ParsedMessage.Attachment a) {
         String name = safeFileName(a.fileName());
         if (isRisky(name)) {
-            Alert warn = new Alert(Alert.AlertType.WARNING,
+            overlay.confirm("This file can run code",
                     "\"" + name + "\" is a program or a document with macros. Opening it can harm your computer."
                             + "\n\nOnly save it if you were expecting it from this sender.",
-                    ButtonType.CANCEL, ButtonType.OK);
-            warn.setHeaderText("This file can run code");
-            warn.initOwner(window());
-            Optional<ButtonType> answer = warn.showAndWait();
-            if (answer.isEmpty() || answer.get() != ButtonType.OK) {
-                return;
-            }
+                    "Save anyway", true, () -> chooseAndSave(a, name));
+            return;
         }
+        chooseAndSave(a, name);
+    }
+
+    /** The operating system's own save dialog (the only window KDE Mail doesn't draw itself). */
+    private void chooseAndSave(ParsedMessage.Attachment a, String name) {
         FileChooser chooser = new FileChooser();
         chooser.setTitle("Save attachment");
         chooser.setInitialFileName(name);
@@ -371,10 +364,7 @@ final class ReaderPane {
         try {
             Files.write(target.toPath(), a.data());
         } catch (IOException e) {
-            Alert error = new Alert(Alert.AlertType.ERROR, e.getMessage());
-            error.setHeaderText("Couldn't save the attachment");
-            error.initOwner(window());
-            error.showAndWait();
+            overlay.message("Couldn't save the attachment", String.valueOf(e.getMessage()));
         }
     }
 
