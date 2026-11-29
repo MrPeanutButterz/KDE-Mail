@@ -418,7 +418,8 @@ final class ReaderPane {
 
     /**
      * Makes each icon button's border the same height (and, being square, width) as Reply.
-     * The drawing itself is only as tall as that label's text.
+     * The drawing matches the font size: the text node's layout box is taller than the
+     * letters, because it includes the leading above the capitals and below the baseline.
      */
     private void matchIconButtons() {
         double border = replyButton.getHeight();
@@ -426,10 +427,6 @@ final class ReaderPane {
             return;
         }
         double textHeight = replyButton.getFont().getSize();
-        javafx.scene.Node label = replyButton.lookup(".text");
-        if (label != null && label.getLayoutBounds().getHeight() > 1) {
-            textHeight = label.getLayoutBounds().getHeight();
-        }
         for (Button button : new Button[]{archiveButton, trashButton, readButton, starButton, moveButton}) {
             button.setMinSize(border, border);
             button.setPrefSize(border, border);

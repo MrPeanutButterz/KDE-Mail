@@ -5,7 +5,7 @@ import javafx.scene.shape.SVGPath;
 
 /**
  * Stroke icons for the reader toolbar. Paths are 24px Lucide outlines, scaled into
- * a box the height of the "Reply" label so the glyph matches that text.
+ * a box the size of the "Reply" font so the glyph matches those letters.
  */
 final class Icons {
 
