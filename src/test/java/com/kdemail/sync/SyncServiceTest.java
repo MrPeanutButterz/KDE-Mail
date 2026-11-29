@@ -159,6 +159,11 @@ class SyncServiceTest {
         }
 
         @Override
+        public String appendToSent(byte[] raw) {
+            return null;
+        }
+
+        @Override
         public void close() {
         }
     }

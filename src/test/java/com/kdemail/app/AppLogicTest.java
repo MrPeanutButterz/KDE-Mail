@@ -58,7 +58,8 @@ class AppLogicTest {
     void messageIsDownloadedOnceThenOpenedFromDisk(@TempDir Path dir) throws Exception {
         CountingSource source = new CountingSource();
         try (MailRepository repo = MailRepository.open("jdbc:h2:mem:" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1");
-             MailService service = new MailService("me@example.com", source, repo, new MessageCache(dir))) {
+             MailService service = new MailService("me@example.com", source, repo, new MessageCache(dir),
+                     raw -> { }, draft -> new byte[0])) {
             service.sync().get();
             FolderState inbox = service.folders().get().get(0);
 
@@ -113,6 +114,11 @@ class AppLogicTest {
         public byte[] fetchRaw(String folder, long uid) {
             bodyFetches++;
             return ("Subject: Hi\r\n\r\nbody of " + uid + "\r\n").getBytes(StandardCharsets.US_ASCII);
+        }
+
+        @Override
+        public String appendToSent(byte[] raw) {
+            return null;
         }
 
         @Override

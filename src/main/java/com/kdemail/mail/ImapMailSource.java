@@ -7,6 +7,7 @@ import jakarta.mail.Flags;
 import jakarta.mail.Folder;
 import jakarta.mail.Message;
 import jakarta.mail.MessagingException;
+import jakarta.mail.Session;
 import jakarta.mail.Store;
 import jakarta.mail.UIDFolder;
 import jakarta.mail.internet.InternetAddress;
@@ -129,6 +130,47 @@ public final class ImapMailSource implements MailSource {
         } finally {
             closeQuietly(folder);
         }
+    }
+
+    @Override
+    public String appendToSent(byte[] raw) throws MailException {
+        String host = account.imapHost().toLowerCase(java.util.Locale.ROOT);
+        if (host.endsWith("gmail.com") || host.endsWith("googlemail.com")) {
+            return null; // Gmail already files everything sent through its SMTP in Sent Mail
+        }
+        try {
+            Folder sent = findSentFolder();
+            if (sent == null) {
+                return null;
+            }
+            MimeMessage copy = new MimeMessage(Session.getInstance(new java.util.Properties()),
+                    new java.io.ByteArrayInputStream(raw));
+            copy.setFlag(Flags.Flag.SEEN, true);
+            sent.appendMessages(new Message[]{copy});
+            return sent.getFullName();
+        } catch (MessagingException e) {
+            throw new MailException("Sent, but couldn't save a copy in Sent: " + e.getMessage(), e);
+        }
+    }
+
+    /** The folder the server marks as \\Sent (RFC 6154), else the usual names. */
+    private Folder findSentFolder() throws MessagingException {
+        Folder byName = null;
+        for (Folder f : store.getDefaultFolder().list("*")) {
+            if (f instanceof org.eclipse.angus.mail.imap.IMAPFolder imap) {
+                for (String attr : imap.getAttributes()) {
+                    if ("\\Sent".equalsIgnoreCase(attr)) {
+                        return f;
+                    }
+                }
+            }
+            String name = f.getName().toLowerCase(java.util.Locale.ROOT);
+            if (byName == null && (name.equals("sent") || name.equals("sent items") || name.equals("sent mail")
+                    || name.equals("sent messages") || name.equals("verzonden") || name.equals("verzonden items"))) {
+                byName = f;
+            }
+        }
+        return byName;
     }
 
     private static MessageHeader toHeader(long uid, Message m) throws MessagingException {

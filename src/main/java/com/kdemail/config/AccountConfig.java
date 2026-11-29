@@ -16,6 +16,7 @@ import java.util.Properties;
  */
 public record AccountConfig(
         String email,
+        String displayName,
         String username,
         String imapHost,
         int imapPort,
@@ -38,7 +39,8 @@ public record AccountConfig(
     }
 
     /**
-     * Loads an account from a properties file with keys {@code email}, {@code username}
+     * Loads an account from a properties file with keys {@code email}, {@code name}
+     * (shown as the sender, optional), {@code username}
      * (defaults to email), {@code imap.host}, {@code imap.port} (default 993),
      * {@code smtp.host} and {@code smtp.port} (default 587).
      */
@@ -55,6 +57,7 @@ public record AccountConfig(
         }
         return new AccountConfig(
                 email,
+                p.getProperty("name", "").trim(),
                 p.getProperty("username", email).trim(),
                 required(p, "imap.host", file),
                 Integer.parseInt(p.getProperty("imap.port", "993").trim()),

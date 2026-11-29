@@ -74,6 +74,10 @@ final class ReaderPane {
     private final StackPane root;
 
     private CachedMessage current;
+    private final Button replyButton = new Button("Reply");
+    private final Button replyAllButton = new Button("Reply all");
+    private final Button forwardButton = new Button("Forward");
+    private final HBox actions = new HBox(6, replyButton, replyAllButton, forwardButton);
     private ParsedMessage parsed;
     private String currentPage = "";
     private boolean dark;
@@ -114,7 +118,12 @@ final class ReaderPane {
 
         web.getStyleClass().add("reader-web");
         VBox.setVgrow(web, Priority.ALWAYS);
-        content = new VBox(subject, from, to, auth, attachments, imagesBanner, web);
+        for (Button b : new Button[]{replyButton, replyAllButton, forwardButton}) {
+            b.getStyleClass().add("reader-action");
+            b.setFocusTraversable(false);
+        }
+        actions.getStyleClass().add("reader-actions");
+        content = new VBox(actions, subject, from, to, auth, attachments, imagesBanner, web);
         content.getStyleClass().add("reader");
         empty.getStyleClass().add("reader-empty");
         root = new StackPane(empty, content);
@@ -124,6 +133,18 @@ final class ReaderPane {
 
     Node node() {
         return root;
+    }
+
+    /** What the Reply, Reply all and Forward buttons do. */
+    void setActions(Runnable reply, Runnable replyAll, Runnable forward) {
+        replyButton.setOnAction(e -> reply.run());
+        replyAllButton.setOnAction(e -> replyAll.run());
+        forwardButton.setOnAction(e -> forward.run());
+    }
+
+    /** The open message once it has loaded, else null. */
+    ParsedMessage loaded() {
+        return parsed;
     }
 
     void clear() {
@@ -148,6 +169,7 @@ final class ReaderPane {
         attachments.getChildren().clear();
         show(attachments, false);
         show(imagesBanner, false);
+        actions.setDisable(true);
         load(note("Loading…"));
 
         String sender = Addresses.email(m.from());
@@ -162,6 +184,7 @@ final class ReaderPane {
                         return;
                     }
                     parsed = loaded.message();
+                    actions.setDisable(false);
                     setAuth(parsed.auth());
                     showAttachments(parsed);
                     render(loaded.trusted());

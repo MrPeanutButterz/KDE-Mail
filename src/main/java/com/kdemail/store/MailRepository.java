@@ -76,6 +76,16 @@ public final class MailRepository implements AutoCloseable {
                         address       VARCHAR(320) NOT NULL,
                         CONSTRAINT pk_trusted_sender PRIMARY KEY (account_email, address)
                     )""");
+            st.execute("""
+                    CREATE TABLE IF NOT EXISTS outbox (
+                        id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+                        account_email VARCHAR(320) NOT NULL,
+                        subject       VARCHAR,
+                        raw           BLOB NOT NULL,
+                        attempts      INT NOT NULL DEFAULT 1,
+                        last_error    VARCHAR,
+                        created_at    TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+                    )""");
         }
     }
 
@@ -228,6 +238,63 @@ public final class MailRepository implements AutoCloseable {
             ps.setString(1, accountEmail);
             ps.setString(2, address.toLowerCase(java.util.Locale.ROOT));
             ps.executeUpdate();
+        }
+    }
+
+    // ---- outbox: messages that couldn't be sent yet ---------------------------------------
+
+    public synchronized void addToOutbox(String accountEmail, String subject, byte[] raw, String error)
+            throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "INSERT INTO outbox (account_email, subject, raw, last_error) VALUES (?, ?, ?, ?)")) {
+            ps.setString(1, accountEmail);
+            ps.setString(2, subject);
+            ps.setBytes(3, raw);
+            ps.setString(4, error);
+            ps.executeUpdate();
+        }
+    }
+
+    /** Oldest first, so messages go out in the order they were written. */
+    public synchronized List<OutboxItem> outbox(String accountEmail) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("""
+                SELECT id, subject, raw, attempts, last_error FROM outbox
+                WHERE account_email = ? ORDER BY id""")) {
+            ps.setString(1, accountEmail);
+            try (ResultSet rs = ps.executeQuery()) {
+                List<OutboxItem> out = new ArrayList<>();
+                while (rs.next()) {
+                    out.add(new OutboxItem(rs.getLong("id"), rs.getString("subject"), rs.getBytes("raw"),
+                            rs.getInt("attempts"), rs.getString("last_error")));
+                }
+                return out;
+            }
+        }
+    }
+
+    public synchronized void outboxAttemptFailed(long id, String error) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "UPDATE outbox SET attempts = attempts + 1, last_error = ? WHERE id = ?")) {
+            ps.setString(1, error);
+            ps.setLong(2, id);
+            ps.executeUpdate();
+        }
+    }
+
+    public synchronized void removeFromOutbox(long id) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("DELETE FROM outbox WHERE id = ?")) {
+            ps.setLong(1, id);
+            ps.executeUpdate();
+        }
+    }
+
+    public synchronized int outboxCount(String accountEmail) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("SELECT COUNT(*) FROM outbox WHERE account_email = ?")) {
+            ps.setString(1, accountEmail);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getInt(1);
+            }
         }
     }
 

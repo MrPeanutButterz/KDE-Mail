@@ -3,8 +3,11 @@ package com.kdemail.ui;
 import com.kdemail.app.DateGroups;
 import com.kdemail.app.FolderOrder;
 import com.kdemail.app.MailService;
+import com.kdemail.app.Replies;
 import com.kdemail.app.Settings;
+import com.kdemail.mail.Draft;
 import com.kdemail.mail.IdleWatcher;
+import com.kdemail.mail.ParsedMessage;
 import com.kdemail.store.CachedMessage;
 import com.kdemail.store.FolderState;
 import com.kdemail.sync.SyncReport;
@@ -59,6 +62,7 @@ final class MainWindow {
     private final Settings settings;
     private final Button themeToggle = new Button();
     private Theme theme = Theme.LIGHT;
+    private final Label outboxLabel = new Label();
     private Scene scene;
 
     private FolderState currentFolder;
@@ -80,6 +84,7 @@ final class MainWindow {
         this.service = service;
         this.settings = settings;
         this.reader = new ReaderPane(service, host);
+        reader.setActions(() -> reply(false), () -> reply(true), this::forward);
         build();
     }
 
@@ -112,7 +117,10 @@ final class MainWindow {
         themeToggle.setText(t == Theme.DARK ? "☀" : "☾");
     }
 
-    /** J/K move through the list, F5 syncs, Ctrl/Cmd+Shift+L switches theme. Ignored while typing. */
+    /**
+     * J/K move through the list, C compose, R reply, A reply all, F forward, F5 syncs,
+     * Ctrl/Cmd+Shift+L switches theme. Single letters are ignored while typing.
+     */
     void installShortcuts(Scene scene) {
         scene.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
             if (e.isShortcutDown() && e.isShiftDown() && e.getCode() == KeyCode.L) {
@@ -134,6 +142,18 @@ final class MainWindow {
                 e.consume();
             } else if (e.getCode() == KeyCode.F5) {
                 sync();
+                e.consume();
+            } else if (e.getCode() == KeyCode.C) {
+                compose(Draft.empty());
+                e.consume();
+            } else if (e.getCode() == KeyCode.R) {
+                reply(false);
+                e.consume();
+            } else if (e.getCode() == KeyCode.A) {
+                reply(true);
+                e.consume();
+            } else if (e.getCode() == KeyCode.F) {
+                forward();
                 e.consume();
             }
         });
@@ -182,7 +202,13 @@ final class MainWindow {
         });
         VBox.setVgrow(folderList, Priority.ALWAYS);
 
-        VBox sidebar = new VBox(account, section, folderList);
+        Button newMessage = new Button("New message");
+        newMessage.getStyleClass().add("compose-button");
+        newMessage.setMaxWidth(Double.MAX_VALUE);
+        newMessage.setFocusTraversable(false);
+        newMessage.setOnAction(e -> compose(Draft.empty()));
+
+        VBox sidebar = new VBox(account, newMessage, section, folderList);
         sidebar.getStyleClass().add("sidebar");
         sidebar.setPrefWidth(232);
         sidebar.setMinWidth(180);
@@ -199,7 +225,12 @@ final class MainWindow {
         themeToggle.setFocusTraversable(false);
         themeToggle.setTooltip(new Tooltip("Light / dark  (Ctrl+Shift+L)"));
         themeToggle.setOnAction(e -> toggleTheme());
-        HBox header = new HBox(12, crumb, spacer, liveLabel, status, themeToggle);
+        outboxLabel.getStyleClass().add("outbox");
+        outboxLabel.setVisible(false);
+        outboxLabel.setManaged(false);
+        outboxLabel.setOnMouseClicked(e -> retryOutbox());
+        outboxLabel.setTooltip(new Tooltip("Click to try sending again"));
+        HBox header = new HBox(12, crumb, spacer, outboxLabel, liveLabel, status, themeToggle);
         header.setAlignment(Pos.CENTER_LEFT);
         header.getStyleClass().add("header-bar");
         return header;
@@ -301,7 +332,50 @@ final class MainWindow {
             }
             status.setText(summary(report));
             reloadFolders();
+            retryOutbox(); // we're online, so try what's waiting
         }));
+    }
+
+    // ---- writing -----------------------------------------------------------------------
+
+    private void compose(Draft draft) {
+        if (scene == null) {
+            return;
+        }
+        new ComposeWindow(service, draft, scene.getWindow(), theme == Theme.DARK, text -> {
+            showToast(text);
+            refreshOutbox();
+            reloadFolders();
+        }).show();
+    }
+
+    private void reply(boolean all) {
+        ParsedMessage m = reader.loaded();
+        if (m != null) {
+            compose(Replies.reply(m, service.accountEmail(), all));
+        }
+    }
+
+    private void forward() {
+        ParsedMessage m = reader.loaded();
+        if (m != null) {
+            compose(Replies.forward(m));
+        }
+    }
+
+    private void retryOutbox() {
+        service.retryOutbox().whenComplete((left, err) -> Platform.runLater(() -> showOutbox(err == null ? left : -1)));
+    }
+
+    private void refreshOutbox() {
+        service.outboxCount().whenComplete((n, err) -> Platform.runLater(() -> showOutbox(err == null ? n : -1)));
+    }
+
+    private void showOutbox(int waiting) {
+        boolean visible = waiting > 0;
+        outboxLabel.setText(waiting == 1 ? "1 in Outbox" : waiting + " in Outbox");
+        outboxLabel.setVisible(visible);
+        outboxLabel.setManaged(visible);
     }
 
     // ---- live mail -------------------------------------------------------------------
@@ -319,6 +393,7 @@ final class MainWindow {
                 case LIVE -> {
                     liveLabel.setText("\u25CF Live");
                     liveLabel.getStyleClass().add("live-on");
+                    retryOutbox(); // (re)connected: send what's waiting
                 }
                 case POLLING -> liveLabel.setText("Checking every 2 min");
                 case CONNECTING -> liveLabel.setText("Connecting\u2026");

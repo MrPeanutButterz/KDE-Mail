@@ -37,10 +37,39 @@ public final class MessageParts {
             c.walk(message);
             String[] auth = message.getHeader("Authentication-Results");
             return new ParsedMessage(c.html, c.text, List.copyOf(c.attachments), Map.copyOf(c.inline),
-                    AuthResults.parse(auth == null || auth.length == 0 ? null : auth[0]));
+                    AuthResults.parse(auth == null || auth.length == 0 ? null : auth[0]),
+                    envelope(message));
         } catch (MessagingException | IOException e) {
             throw new MailException("Could not read this message: " + e.getMessage(), e);
         }
+    }
+
+    private static Envelope envelope(MimeMessage m) throws MessagingException {
+        java.util.Date sent = m.getSentDate();
+        return new Envelope(
+                first(addresses(m.getFrom())),
+                addresses(m.getReplyTo()),
+                addresses(m.getRecipients(jakarta.mail.Message.RecipientType.TO)),
+                addresses(m.getRecipients(jakarta.mail.Message.RecipientType.CC)),
+                m.getSubject(),
+                m.getMessageID(),
+                m.getHeader("References", " "),
+                sent == null ? null : java.time.OffsetDateTime.ofInstant(sent.toInstant(), java.time.ZoneId.systemDefault()));
+    }
+
+    private static List<String> addresses(jakarta.mail.Address[] list) {
+        if (list == null) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>();
+        for (jakarta.mail.Address a : list) {
+            out.add(a instanceof jakarta.mail.internet.InternetAddress ia ? ia.toUnicodeString() : a.toString());
+        }
+        return List.copyOf(out);
+    }
+
+    private static String first(List<String> list) {
+        return list.isEmpty() ? null : list.get(0);
     }
 
     private static final class Collector {

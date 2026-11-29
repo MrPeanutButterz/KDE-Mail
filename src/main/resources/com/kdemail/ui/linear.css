@@ -327,3 +327,130 @@
 .theme-toggle:hover {
     -fx-background-color: -kd-hover;
 }
+
+/* ---- writing --------------------------------------------------------------- */
+
+.compose-button {
+    -fx-background-color: -kd-card;
+    -fx-background-radius: 6;
+    -fx-border-color: -kd-border;
+    -fx-border-radius: 6;
+    -fx-padding: 6 10;
+    -fx-text-fill: -kd-text;
+    -fx-alignment: center-left;
+    -fx-cursor: hand;
+}
+
+.compose-button:hover {
+    -fx-background-color: -kd-hover;
+}
+
+.outbox {
+    -fx-font-size: 12px;
+    -fx-text-fill: -kd-pending;
+    -fx-cursor: hand;
+}
+
+.reader-actions {
+    -fx-padding: 0 0 10 0;
+}
+
+.reader-action {
+    -fx-background-color: transparent;
+    -fx-background-radius: 6;
+    -fx-border-color: -kd-border;
+    -fx-border-radius: 6;
+    -fx-padding: 3 10;
+    -fx-font-size: 12px;
+    -fx-text-fill: -kd-text-2;
+    -fx-cursor: hand;
+}
+
+.reader-action:hover {
+    -fx-background-color: -kd-hover;
+    -fx-text-fill: -kd-text;
+}
+
+.compose {
+    -fx-background-color: -kd-card;
+    -fx-padding: 8 20 14 20;
+    -fx-spacing: 0;
+}
+
+.compose-row {
+    -fx-padding: 6 0;
+    -fx-border-color: transparent transparent -kd-divider transparent;
+}
+
+.compose-label {
+    -fx-text-fill: -kd-text-3;
+}
+
+.compose-field,
+.compose-body,
+.compose-body .content {
+    -fx-background-color: transparent;
+    -fx-background-insets: 0;
+    -fx-border-width: 0;
+    -fx-text-fill: -kd-text;
+    -fx-prompt-text-fill: -kd-text-3;
+    -fx-highlight-fill: -kd-accent-soft;
+    -fx-highlight-text-fill: -kd-text;
+}
+
+.compose-field:focused,
+.compose-body:focused {
+    -fx-background-color: transparent;
+    -fx-faint-focus-color: transparent;
+    -fx-focus-color: transparent;
+}
+
+.compose-field {
+    -fx-padding: 4 0;
+}
+
+.compose-subject {
+    -fx-font-size: 15px;
+    -fx-font-weight: bold;
+}
+
+.compose-body {
+    -fx-font-size: 14px;
+    -fx-padding: 12 0 0 0;
+}
+
+.compose-link {
+    -fx-background-color: transparent;
+    -fx-padding: 2 6;
+    -fx-text-fill: -kd-text-3;
+    -fx-cursor: hand;
+}
+
+.compose-link:hover {
+    -fx-text-fill: -kd-text;
+}
+
+.compose-footer {
+    -fx-padding: 12 0 0 0;
+    -fx-border-color: -kd-divider transparent transparent transparent;
+}
+
+.compose-hint {
+    -fx-font-size: 11.5px;
+    -fx-text-fill: -kd-text-3;
+}
+
+.compose-secondary {
+    -fx-font-size: 12px;
+}
+
+.compose-send {
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+    -fx-padding: 5 16;
+}
+
+.compose-error {
+    -fx-font-size: 12px;
+    -fx-text-fill: -kd-warn;
+}

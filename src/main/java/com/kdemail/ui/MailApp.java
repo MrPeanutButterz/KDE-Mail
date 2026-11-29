@@ -7,6 +7,8 @@ import com.kdemail.app.Settings;
 import com.kdemail.config.AccountConfig;
 import com.kdemail.mail.IdleWatcher;
 import com.kdemail.mail.ImapMailSource;
+import com.kdemail.mail.MessageBuilder;
+import com.kdemail.mail.SmtpTransport;
 import com.kdemail.store.MailRepository;
 import com.kdemail.store.MessageCache;
 import javafx.application.Application;
@@ -49,7 +51,8 @@ public final class MailApp extends Application {
         }
 
         service = new MailService(account.email(), new ImapMailSource(account), repository,
-                MessageCache.openDefault());
+                MessageCache.openDefault(), new SmtpTransport(account),
+                draft -> MessageBuilder.build(account, draft));
         window = new MainWindow(service, getHostServices(), settings);
 
         Scene scene = new Scene(window.root(), 1200, 760);
