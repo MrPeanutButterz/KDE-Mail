@@ -22,13 +22,22 @@ public final class FolderOrder {
                 .toList();
     }
 
-    /** "INBOX" becomes "Inbox"; "[Gmail]/Sent Mail" becomes "Sent Mail". */
+    /**
+     * "INBOX" becomes "Inbox"; "Archive/2025" becomes "2025". Servers that keep every folder
+     * under the inbox with a dot as separator ("INBOX.Sent", "INBOX.Clients.2025") show
+     * just the last part too.
+     */
     public static String displayName(String fullName) {
         if (fullName.equalsIgnoreCase("INBOX")) {
             return "Inbox";
         }
-        int slash = fullName.lastIndexOf('/');
-        return slash >= 0 && slash < fullName.length() - 1 ? fullName.substring(slash + 1) : fullName;
+        String name = fullName;
+        boolean dotted = name.regionMatches(true, 0, "INBOX.", 0, 6);
+        if (dotted || name.regionMatches(true, 0, "INBOX/", 0, 6)) {
+            name = name.substring(6);
+        }
+        int cut = dotted ? Math.max(name.lastIndexOf('/'), name.lastIndexOf('.')) : name.lastIndexOf('/');
+        return cut >= 0 && cut < name.length() - 1 ? name.substring(cut + 1) : name;
     }
 
     private static int rank(String fullName) {

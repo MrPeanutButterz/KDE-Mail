@@ -46,12 +46,17 @@ class AppLogicTest {
     @Test
     void inboxFirstThenStandardFoldersThenTheRest() {
         List<FolderState> sorted = FolderOrder.sort(List.of(
-                folder("Work"), folder("[Gmail]/Sent Mail"), folder("Trash"), folder("INBOX")));
+                folder("Work"), folder("Sent"), folder("Trash"), folder("INBOX")));
 
-        assertEquals(List.of("INBOX", "[Gmail]/Sent Mail", "Trash", "Work"),
+        assertEquals(List.of("INBOX", "Sent", "Trash", "Work"),
                 sorted.stream().map(FolderState::fullName).toList());
         assertEquals("Inbox", FolderOrder.displayName("INBOX"));
-        assertEquals("Sent Mail", FolderOrder.displayName("[Gmail]/Sent Mail"));
+        assertEquals("2025", FolderOrder.displayName("Archive/2025"));
+        assertEquals("Sent", FolderOrder.displayName("INBOX.Sent"));
+        assertEquals("2025", FolderOrder.displayName("INBOX.Clients.2025"));
+        assertEquals(List.of("INBOX", "INBOX.Sent", "INBOX.Drafts", "INBOX.Work"),
+                FolderOrder.sort(List.of(folder("INBOX.Work"), folder("INBOX.Drafts"), folder("INBOX.Sent"),
+                        folder("INBOX"))).stream().map(FolderState::fullName).toList());
     }
 
     @Test

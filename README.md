@@ -1,6 +1,6 @@
 # KDE Mail
 
-A desktop email client in Java. It talks straight to your mail server over IMAP and SMTP — no backend, no API — and keeps a local H2 cache so it opens instantly.
+A desktop email client in Java for **TransIP mail**. It talks straight to TransIP's mail servers over IMAP and SMTP — no backend, no API — and keeps a local H2 cache so it opens instantly.
 
 **Stack:** Java 21 · Angus Mail (IMAP/SMTP) · H2 (embedded) · JavaFX 21 + AtlantaFX (UI) · jsoup (HTML sanitising)
 
@@ -14,7 +14,7 @@ Milestones 1–6 of the spec: IMAP sync, H2 cache, a Linear-style desktop window
 - White card with a breadcrumb, sync status, the message list grouped by day (Today, Yesterday, This week, This month, Older) and a reader
 - Opens instantly from the cache, then syncs in the background
 - Opening a message doesn't mark it read on the server yet
-- Light and dark theme: the ☾ / ☀ button in the header or `Ctrl+Shift+L` (`Cmd+Shift+L` on macOS); your choice is remembered in `~/.kdemail/settings.properties`. In dark mode the whole app goes dark, mail included: HTML mail is smart-inverted (colours flipped, photos and logos flipped back), like Outlook and Gmail do
+- Light and dark theme: the ☾ / ☀ button in the header or `Ctrl+Shift+L` (`Cmd+Shift+L` on macOS); your choice is remembered in `~/.kdemail/settings.properties`. In dark mode the whole app goes dark, mail included: HTML mail is smart-inverted (colours flipped, photos and logos flipped back), like the big mail apps do
 - Shortcuts: `J` / `K` next and previous message, `F5` sync
 
 **Writing and sending (milestone 6)**
@@ -24,7 +24,7 @@ Milestones 1–6 of the spec: IMAP sync, H2 cache, a Linear-style desktop window
 - Replies quote the original and keep the thread (`In-Reply-To`, `References`); Reply all leaves you out; Forward includes the attachments
 - Addresses are checked before sending, so a typo is caught instead of bouncing
 - Sent over SMTP with TLS: port 587 must upgrade with STARTTLS, port 465 is TLS from the start; plain-text sending is never allowed
-- A copy goes into your Sent folder (found by its IMAP `\Sent` flag or its name). Gmail does this itself, so it's skipped there
+- A copy goes into your Sent folder (found by its IMAP `\Sent` flag or its name)
 - Server unreachable? The message waits in the **Outbox** (shown in the header) and is sent automatically when you're back online, or when you click it
 - Set `name=` in `account.properties` to choose the name people see
 - **Drafts**: saved locally three seconds after you stop typing, so nothing is lost if the app crashes. Closing the window (or `Esc`) keeps it as a draft and puts a copy in the server's Drafts folder, so your phone sees it too; **Discard** throws it away; sending removes it. Continue one via **Drafts** in the sidebar, or open a draft from another device in the Drafts folder and click **Edit draft**
@@ -61,17 +61,16 @@ Milestones 1–6 of the spec: IMAP sync, H2 cache, a Linear-style desktop window
 1. Create `~/.kdemail/account.properties` (see [`account.example.properties`](account.example.properties)):
 
    ```properties
-   email=you@example.com
-   imap.host=imap.example.com
-   imap.port=993
-   smtp.host=smtp.example.com
-   smtp.port=587
+   email=you@yourdomain.nl
+   name=Your Name
    ```
 
-2. Put an **app password** in an environment variable (never in the file):
+   That's all: the TransIP servers are built in (IMAP `imap.transip.email` on 993 and SMTP `smtp.transip.email` on 465, both SSL, with your email address as the username). `imap.host`, `smtp.host`, the ports and `username` can still be set if TransIP ever changes them.
+
+2. Put your mailbox password in an environment variable (never in the file):
 
    ```bash
-   export KDEMAIL_PASSWORD='your-app-password'
+   export KDEMAIL_PASSWORD='your-mailbox-password'
    ```
 
 3. Build, test and run:
@@ -86,7 +85,7 @@ Milestones 1–6 of the spec: IMAP sync, H2 cache, a Linear-style desktop window
 
 The cache lives at `~/.kdemail/mail.mv.db`. Deleting it is safe; the next run just syncs again.
 
-> Gmail and Outlook need OAuth2 (milestone 7). Until then, use a provider that supports app passwords, or a Gmail app password with 2FA turned on.
+> Only TransIP mail is supported: there is no Gmail or Outlook (OAuth2) support, on purpose.
 
 ## Layout
 

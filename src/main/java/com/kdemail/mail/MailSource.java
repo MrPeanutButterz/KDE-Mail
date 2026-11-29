@@ -30,8 +30,7 @@ public interface MailSource extends AutoCloseable {
     /**
      * Puts a copy of a sent message in the Sent folder, marked as read.
      *
-     * @return the folder it went into, or null when that's not needed (Gmail saves sent
-     *         mail itself) or no Sent folder was found
+     * @return the folder it went into, or null when no Sent folder was found
      */
     String appendToSent(byte[] raw) throws MailException;
 

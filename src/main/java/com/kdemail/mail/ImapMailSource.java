@@ -134,10 +134,6 @@ public final class ImapMailSource implements MailSource {
 
     @Override
     public String appendToSent(byte[] raw) throws MailException {
-        String host = account.imapHost().toLowerCase(java.util.Locale.ROOT);
-        if (host.endsWith("gmail.com") || host.endsWith("googlemail.com")) {
-            return null; // Gmail already files everything sent through its SMTP in Sent Mail
-        }
         try {
             Folder sent = findSpecialFolder("\\Sent", SENT_NAMES);
             if (sent == null) {

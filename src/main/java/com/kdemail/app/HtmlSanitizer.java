@@ -95,7 +95,7 @@ public final class HtmlSanitizer {
     /**
      * @param dark the app is in dark mode: plain-text mail gets our dark colours; HTML mail is
      *             "smart inverted" (colours flipped, photos and logos flipped back), the way
-     *             Outlook and Gmail darken newsletters that weren't designed for it
+     *             big mail apps darken newsletters that weren't designed for it
      */
     public static Result render(ParsedMessage message, boolean allowRemoteImages, boolean dark) {
         if (message.html() == null || message.html().isBlank()) {

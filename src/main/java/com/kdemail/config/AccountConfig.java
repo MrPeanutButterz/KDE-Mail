@@ -26,6 +26,10 @@ public record AccountConfig(
 
     public static final String PASSWORD_ENV = "KDEMAIL_PASSWORD";
 
+    /** TransIP's mail servers: IMAP 993 and SMTP 465, both SSL, username = the email address. */
+    public static final String TRANSIP_IMAP = "imap.transip.email";
+    public static final String TRANSIP_SMTP = "smtp.transip.email";
+
     public AccountConfig {
         Objects.requireNonNull(email, "email");
         Objects.requireNonNull(username, "username");
@@ -39,10 +43,11 @@ public record AccountConfig(
     }
 
     /**
-     * Loads an account from a properties file with keys {@code email}, {@code name}
-     * (shown as the sender, optional), {@code username}
-     * (defaults to email), {@code imap.host}, {@code imap.port} (default 993),
-     * {@code smtp.host} and {@code smtp.port} (default 587).
+     * Loads a TransIP account from a properties file. Only {@code email} is required;
+     * {@code name} is shown as the sender. The server settings default to TransIP's
+     * ({@code imap.transip.email:993} and {@code smtp.transip.email:465}, SSL, the email
+     * address as username) and can be overridden with {@code imap.host}, {@code imap.port},
+     * {@code smtp.host}, {@code smtp.port} and {@code username}.
      */
     public static AccountConfig load(Path file) throws IOException {
         Properties p = new Properties();
@@ -53,16 +58,16 @@ public record AccountConfig(
         String password = System.getenv(PASSWORD_ENV);
         if (password == null || password.isBlank()) {
             throw new IllegalStateException(
-                    "Set the " + PASSWORD_ENV + " environment variable (an app password for IMAP).");
+                    "Set the " + PASSWORD_ENV + " environment variable to the password of your TransIP mailbox.");
         }
         return new AccountConfig(
                 email,
                 p.getProperty("name", "").trim(),
                 p.getProperty("username", email).trim(),
-                required(p, "imap.host", file),
+                p.getProperty("imap.host", TRANSIP_IMAP).trim(),
                 Integer.parseInt(p.getProperty("imap.port", "993").trim()),
-                p.getProperty("smtp.host", "").trim(),
-                Integer.parseInt(p.getProperty("smtp.port", "587").trim()),
+                p.getProperty("smtp.host", TRANSIP_SMTP).trim(),
+                Integer.parseInt(p.getProperty("smtp.port", "465").trim()),
                 password.toCharArray());
     }
 
