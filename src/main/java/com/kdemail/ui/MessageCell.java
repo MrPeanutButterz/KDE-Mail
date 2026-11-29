@@ -19,7 +19,7 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 
 /**
- * One row of the message list: either a group header ("Today  3") or a single line
+ * One row of the message list: either a group header ("Unread  3") or a single line
  * (read/unread icon, sender, subject, marks, time). Unread mail uses a closed envelope,
  * read mail an open one.
  */

@@ -43,8 +43,6 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 
-import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.List;
 import java.util.concurrent.CompletionException;
 import javafx.util.Duration;
@@ -722,7 +720,7 @@ final class MainWindow {
         List<CachedMessage> visible = msgs.stream()
                 .filter(m -> !hidden.contains(folderId + ":" + m.uid()))
                 .toList();
-        List<DateGroups.Row> rows = DateGroups.group(visible, LocalDate.now(), ZoneId.systemDefault());
+        List<DateGroups.Row> rows = DateGroups.group(visible);
         messageList.getItems().setAll(rows);
         selectUid(rows, keepUid);
     }
@@ -790,16 +788,10 @@ final class MainWindow {
         service.setFlagged(folder, m.uid(), flagged);
     }
 
-    /** Replaces one row in place (and in {@link #shown}) without reloading or re-opening it. */
+    /** Updates one message and rebuilds the groups, so a read change moves it to the other section. */
     private void updateRow(long uid, CachedMessage updated) {
         shown = shown.stream().map(x -> x.uid() == uid ? updated : x).toList();
-        List<DateGroups.Row> rows = messageList.getItems();
-        for (int i = 0; i < rows.size(); i++) {
-            if (rows.get(i) instanceof DateGroups.Item item && item.message().uid() == uid) {
-                rows.set(i, new DateGroups.Item(updated));
-                break;
-            }
-        }
+        render(shown, uid);
         if (currentMessage != null && currentMessage.uid() == uid) {
             currentMessage = updated;
             reader.updateState(updated.seen(), updated.flagged());

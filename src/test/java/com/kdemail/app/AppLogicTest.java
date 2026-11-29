@@ -14,7 +14,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
@@ -25,22 +24,26 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AppLogicTest {
 
-    private static final ZoneId UTC = ZoneOffset.UTC;
     private static final LocalDate TODAY = LocalDate.of(2026, 11, 28);
 
     @Test
-    void groupsByDayWithCounts() {
-        List<CachedMessage> msgs = List.of(
-                msg(5, TODAY), msg(4, TODAY), msg(3, TODAY.minusDays(1)),
-                msg(2, TODAY.minusDays(3)), msg(1, TODAY.minusDays(40)));
+    void groupsUnreadThenReadKeepingDateOrder() {
+        CachedMessage unreadNew = msg(5, TODAY, false);
+        CachedMessage readNew = msg(4, TODAY, true);
+        CachedMessage unreadOld = msg(3, TODAY.minusDays(3), false);
+        CachedMessage readOld = msg(1, TODAY.minusDays(40), true);
 
-        List<DateGroups.Row> rows = DateGroups.group(msgs, TODAY, UTC);
+        List<DateGroups.Row> rows = DateGroups.group(List.of(unreadNew, readNew, unreadOld, readOld));
 
-        assertEquals(new DateGroups.Header("Today", 2), rows.get(0));
-        assertEquals(new DateGroups.Header("Yesterday", 1), rows.get(3));
-        assertEquals(new DateGroups.Header("This week", 1), rows.get(5));
-        assertEquals(new DateGroups.Header("Older", 1), rows.get(7));
-        assertEquals(9, rows.size());
+        assertEquals(List.of(
+                new DateGroups.Header("Unread", 2),
+                new DateGroups.Item(unreadNew),
+                new DateGroups.Item(unreadOld),
+                new DateGroups.Header("Read", 2),
+                new DateGroups.Item(readNew),
+                new DateGroups.Item(readOld)), rows);
+        assertEquals(List.of(new DateGroups.Header("Read", 1), new DateGroups.Item(readNew)),
+                DateGroups.group(List.of(readNew)));
     }
 
     @Test
@@ -85,9 +88,9 @@ class AppLogicTest {
         }
     }
 
-    private static CachedMessage msg(long uid, LocalDate day) {
+    private static CachedMessage msg(long uid, LocalDate day, boolean seen) {
         return new CachedMessage(uid, "s", "a@example.com", "me@example.com",
-                day.atTime(12, 0).atOffset(ZoneOffset.UTC), false, false, false);
+                day.atTime(12, 0).atOffset(ZoneOffset.UTC), seen, false, false);
     }
 
     private static FolderState folder(String name) {
