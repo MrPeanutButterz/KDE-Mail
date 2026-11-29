@@ -378,7 +378,8 @@ final class MainWindow {
     /**
      * J/K move through the list, Enter opens the selected message, Esc returns to the list,
      * C compose, R reply, A reply all, F forward, F5 syncs, Ctrl/Cmd+1..9 switches mailbox,
-     * Ctrl/Cmd+Shift+L switches theme. Single letters are ignored while typing.
+     * Ctrl/Cmd+Shift+L switches theme, Ctrl/Cmd+K opens the command menu. Single letters are
+     * ignored while typing.
      */
     void installShortcuts(Scene scene) {
         scene.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
@@ -393,6 +394,15 @@ final class MainWindow {
             }
             if (e.isShortcutDown() && e.isShiftDown() && e.getCode() == KeyCode.L) {
                 toggleTheme();
+                e.consume();
+                return;
+            }
+            if (e.isShortcutDown() && !e.isShiftDown() && !e.isAltDown() && e.getCode() == KeyCode.K) {
+                if (sheet.isShowing("command-menu")) {
+                    sheet.close(); // Ctrl+K again closes it
+                } else if (!sheet.isOpen()) {
+                    openCommandMenu();
+                }
                 e.consume();
                 return;
             }
@@ -475,6 +485,79 @@ final class MainWindow {
                 e.consume();
             }
         });
+    }
+
+    // ---- command menu ------------------------------------------------------------------
+
+    private static final String MOD =
+            System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("mac") ? "⌘" : "Ctrl+";
+
+    /** Everything that can be done from where the user is now, in the command menu. */
+    private void openCommandMenu() {
+        List<CommandMenu.Command> commands = new java.util.ArrayList<>();
+        boolean onMail = root.getCenter() == mailCard;
+        boolean messageOpen = onMail && reading && composeView == null && currentMessage != null;
+
+        if (messageOpen) {
+            CachedMessage m = currentMessage;
+            commands.add(new CommandMenu.Command("Message", "Reply", "R", "answer respond", () -> reply(false)));
+            commands.add(new CommandMenu.Command("Message", "Reply all", "A", "answer everyone", () -> reply(true)));
+            commands.add(new CommandMenu.Command("Message", "Forward", "F", "send on", this::forward));
+            commands.add(new CommandMenu.Command("Message", "Archive", "E", this::archive));
+            commands.add(new CommandMenu.Command("Message", "Delete", "#", "trash remove bin", this::trash));
+            commands.add(new CommandMenu.Command("Message", m.seen() ? "Mark as unread" : "Mark as read", "U",
+                    "seen", this::toggleRead));
+            commands.add(new CommandMenu.Command("Message", m.flagged() ? "Unstar" : "Star", "S",
+                    "flag favourite", this::toggleStar));
+            commands.add(new CommandMenu.Command("Message", "Move to folder…", "V", "file", this::moveTo));
+            commands.add(new CommandMenu.Command("Message", "Back to the list", "Esc", "close", this::showMessageList));
+        }
+
+        commands.add(new CommandMenu.Command("Mail", "New message", "C", "compose write email",
+                () -> compose(Draft.empty())));
+        commands.add(new CommandMenu.Command("Mail", "Search mail", "/", "find", () -> {
+            if (root.getCenter() != mailCard) {
+                showMail();
+            }
+            search.requestFocus();
+            search.selectAll();
+        }));
+        commands.add(new CommandMenu.Command("Mail", "Sync now", "F5", "refresh check fetch", this::sync));
+
+        for (FolderState f : folderList.getItems()) {
+            String name = FolderOrder.displayName(f.fullName());
+            commands.add(new CommandMenu.Command("Go to", name, null, "folder open " + f.fullName(),
+                    () -> goToFolder(f)));
+        }
+        commands.add(new CommandMenu.Command("Go to", "Drafts", null, "folder concepts", this::showDrafts));
+
+        List<Accounts.Session> sessions = accounts.sessions();
+        for (int i = 0; i < sessions.size(); i++) {
+            Accounts.Session s = sessions.get(i);
+            if (s == current) {
+                continue;
+            }
+            commands.add(new CommandMenu.Command("Mailbox", "Switch to " + s.mailbox().email(),
+                    i < 9 ? MOD + (i + 1) : null, "account inbox", () -> switchTo(s)));
+        }
+        commands.add(new CommandMenu.Command("Mailbox", "Add mailbox…", null, "account new transip",
+                () -> showSettings(true)));
+
+        commands.add(new CommandMenu.Command("App", "Settings", null, "preferences options", () -> showSettings(false)));
+        commands.add(new CommandMenu.Command("App", theme == Theme.DARK ? "Switch to light theme" : "Switch to dark theme",
+                MOD + "Shift+L", "theme mode appearance", this::toggleTheme));
+
+        CommandMenu.show(sheet, commands);
+    }
+
+    /** Same as clicking the folder in the sidebar. */
+    private void goToFolder(FolderState f) {
+        if (currentFolder != null && currentFolder.id() == f.id()) {
+            openFolder(f); // already selected: the listener won't fire, so open it ourselves
+            showMessageList();
+        } else {
+            folderList.getSelectionModel().select(f);
+        }
     }
 
     // ---- layout ------------------------------------------------------------------------
