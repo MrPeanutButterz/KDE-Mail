@@ -35,6 +35,15 @@ final class Icons {
         fit(path);
     }
 
+    /**
+     * Draws {@code content} at {@code size} pixels. Does not touch the toolbar's shared box,
+     * so list rows can use the same paths without resizing the reader buttons.
+     */
+    static void showAt(SVGPath path, String content, double size) {
+        path.setContent(content);
+        place(path, size);
+    }
+
     static SVGPath path(String content) {
         SVGPath path = new SVGPath();
         path.setContent(content);
@@ -71,12 +80,16 @@ final class Icons {
     }
 
     private static void fit(SVGPath path) {
+        place(path, boxSize);
+    }
+
+    private static void place(SVGPath path, double size) {
         var bounds = path.getLayoutBounds();
         double span = Math.max(bounds.getWidth(), bounds.getHeight());
-        if (span <= 0) {
+        if (span <= 0 || size <= 0) {
             return;
         }
-        double scale = boxSize / span;
+        double scale = size / span;
         path.setScaleX(scale);
         path.setScaleY(scale);
         // Stroke is in the icon's own coordinates, so divide by the scale. 0.7px is the
@@ -87,7 +100,7 @@ final class Icons {
         path.setLayoutX(0);
         path.setLayoutY(0);
         var visual = path.getBoundsInParent();
-        path.setLayoutX(boxSize / 2 - (visual.getMinX() + visual.getWidth() / 2));
-        path.setLayoutY(boxSize / 2 - (visual.getMinY() + visual.getHeight() / 2));
+        path.setLayoutX(size / 2 - (visual.getMinX() + visual.getWidth() / 2));
+        path.setLayoutY(size / 2 - (visual.getMinY() + visual.getHeight() / 2));
     }
 }

@@ -39,7 +39,8 @@ final class SettingsPage {
     }
 
     private static final String[][] SHORTCUTS = {
-            {"J / K", "Next / previous message"},
+            {"J / K", "Move through the list"},
+            {"Enter", "Open the selected message"},
             {"C", "New message"},
             {"R / A / F", "Reply / Reply all / Forward"},
             {"E", "Archive"},
@@ -51,7 +52,7 @@ final class SettingsPage {
             {"Ctrl+1 … 9", "Switch mailbox"},
             {"Ctrl+Shift+L", "Light / dark"},
             {"Ctrl+Enter", "Send (while writing)"},
-            {"Esc", "Close and keep as draft (while writing), back (here)"},
+            {"Esc", "Back to the list (while reading), keep draft (while writing)"},
     };
 
     private final Accounts accounts;

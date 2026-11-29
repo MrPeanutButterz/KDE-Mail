@@ -17,23 +17,25 @@ import javafx.animation.PauseTransition;
 import javafx.application.HostServices;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
-import javafx.geometry.Orientation;
 import javafx.geometry.Pos;
+import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
+import javafx.scene.control.ListCell;
 import javafx.scene.control.MenuButton;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.control.ListView;
-import javafx.scene.control.SplitPane;
 import javafx.scene.control.TextField;
 import javafx.scene.control.TextInputControl;
 import javafx.scene.control.Tooltip;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
+import javafx.scene.input.MouseButton;
+import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -49,7 +51,7 @@ import javafx.util.Duration;
 
 /**
  * The main window, laid out like Linear: a quiet grey sidebar with folders, and a white
- * card holding a header bar, the message list grouped by day, and the reader.
+ * card. The message list fills that card; opening a message replaces the list.
  *
  * <p>Everything slow goes through {@link MailService}; results come back to the JavaFX
  * thread with {@link Platform#runLater}.
@@ -111,10 +113,12 @@ final class MainWindow {
     private final StackPane layers = new StackPane();
     /** Confirmations and pickers are cards on top of the window, never separate windows. */
     private final Overlay sheet = new Overlay();
-    /** Right side: the reader, or a message being written. */
-    private final StackPane rightPane = new StackPane();
-    /** Left side of the split: the message list, or the drafts. */
+    /** The card body: the list, an open message, or a message being written. */
+    private final StackPane mainPane = new StackPane();
+    /** The list area: messages, or drafts. */
     private final StackPane listPane = new StackPane();
+    /** True while an open message is what the card shows (or what compose will return to). */
+    private boolean reading;
     private final DraftsList draftsList;
     private final SettingsPage settingsPage;
     private VBox mailCard;
@@ -167,6 +171,7 @@ final class MainWindow {
                 showMail();
             }
         });
+        reader.setBack(this::showMessageList);
         reader.setActions(() -> reply(false), () -> reply(true), this::forward, this::editServerDraft);
         reader.setOrganizeActions(this::archive, this::trash, this::toggleRead, this::toggleStar, this::moveTo);
         build();
@@ -203,6 +208,7 @@ final class MainWindow {
             draftsMode = false;
             listPane.getChildren().setAll(messageList);
         }
+        showMessageList();
         current = s;
         service = s.service();
         settings.set("mailbox", s.mailbox().email()); // open this one next time
@@ -258,7 +264,33 @@ final class MainWindow {
 
     private void showMail() {
         root.setCenter(mailCard);
-        messageList.requestFocus();
+        if (!reading && composeView == null && !draftsMode) {
+            messageList.requestFocus();
+        }
+    }
+
+    /** The list fills the card. */
+    private void showMessageList() {
+        showListPane();
+        if (draftsMode) {
+            draftsList.focus();
+        } else {
+            messageList.requestFocus();
+        }
+    }
+
+    /** Shows the list without taking focus, so a search field can keep the cursor. */
+    private void showListPane() {
+        reading = false;
+        if (mainPane.getChildren().size() != 1 || mainPane.getChildren().get(0) != listPane) {
+            mainPane.getChildren().setAll(listPane);
+        }
+    }
+
+    /** The open message replaces the list. */
+    private void showReader() {
+        reading = true;
+        mainPane.getChildren().setAll(reader.node());
     }
 
     private void mailboxReplaced(Accounts.Session old, Accounts.Session now) {
@@ -342,12 +374,21 @@ final class MainWindow {
     }
 
     /**
-     * J/K move through the list, C compose, R reply, A reply all, F forward, F5 syncs,
-     * Ctrl/Cmd+1..9 switches mailbox, Ctrl/Cmd+Shift+L switches theme. Single letters are
-     * ignored while typing.
+     * J/K move through the list, Enter opens the selected message, Esc returns to the list,
+     * C compose, R reply, A reply all, F forward, F5 syncs, Ctrl/Cmd+1..9 switches mailbox,
+     * Ctrl/Cmd+Shift+L switches theme. Single letters are ignored while typing.
      */
     void installShortcuts(Scene scene) {
         scene.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
+            if (e.getCode() == KeyCode.ESCAPE && !sheet.isOpen() && composeView == null && reading) {
+                boolean typing = e.getTarget() instanceof TextInputControl t && t.isEditable()
+                        && t.getText() != null && !t.getText().isEmpty();
+                if (!typing) {
+                    showMessageList();
+                    e.consume();
+                    return;
+                }
+            }
             if (e.isShortcutDown() && e.isShiftDown() && e.getCode() == KeyCode.L) {
                 toggleTheme();
                 e.consume();
@@ -371,11 +412,19 @@ final class MainWindow {
             if (e.isShortcutDown() || e.isAltDown() || root.getCenter() != mailCard) {
                 return; // single-letter keys only act on the mail view
             }
+            boolean browsing = !reading && composeView == null && !draftsMode;
             if (e.getCode() == KeyCode.J) {
-                moveSelection(1);
+                if (browsing) {
+                    moveSelection(1);
+                }
                 e.consume();
             } else if (e.getCode() == KeyCode.K) {
-                moveSelection(-1);
+                if (browsing) {
+                    moveSelection(-1);
+                }
+                e.consume();
+            } else if (e.getCode() == KeyCode.ENTER && browsing) {
+                openSelected();
                 e.consume();
             } else if (e.getCode() == KeyCode.F5) {
                 sync();
@@ -534,18 +583,19 @@ final class MainWindow {
         messageList.setCellFactory(lv -> new MessageCell());
         messageList.setPlaceholder(new Label("No messages"));
         messageList.getSelectionModel().selectedItemProperty().addListener((obs, old, row) -> {
-            if (!(row instanceof DateGroups.Item item)) {
+            if (!(row instanceof DateGroups.Item item) || currentFolder == null) {
                 return;
             }
             CachedMessage m = item.message();
-            if (currentMessage != null && currentFolder != null && currentMessage.uid() == m.uid()
-                    && currentMessageFolderId == currentFolder.id()) {
-                currentMessage = m; // same message, fresher flags: no need to load it again
-                reader.updateState(m.seen(), m.flagged());
-            } else {
-                openMessage(m);
+            boolean same = reading && currentMessage != null && currentMessage.uid() == m.uid()
+                    && currentMessageFolderId == currentFolder.id();
+            currentMessage = m;
+            currentMessageFolderId = currentFolder.id();
+            if (same) {
+                reader.updateState(m.seen(), m.flagged()); // flags refreshed, the reader stays put
             }
         });
+        messageList.setOnMouseClicked(this::openClicked);
         messageList.setContextMenu(new ContextMenu(
                 menuItem("Archive        E", this::archive),
                 menuItem("Delete         #", this::trash),
@@ -558,12 +608,37 @@ final class MainWindow {
                 menuItem("Forward        F", this::forward)));
 
         listPane.getChildren().setAll(messageList);
-        rightPane.getChildren().setAll(reader.node());
-        SplitPane split = new SplitPane(listPane, rightPane);
-        split.setOrientation(Orientation.HORIZONTAL);
-        split.setDividerPositions(0.42);
-        SplitPane.setResizableWithParent(listPane, false);
-        return split;
+        mainPane.getChildren().setAll(listPane);
+        return mainPane;
+    }
+
+    /** A click on a row opens that message. The highlight itself does not. */
+    private void openClicked(MouseEvent e) {
+        if (e.getButton() != MouseButton.PRIMARY || e.getClickCount() != 1) {
+            return;
+        }
+        DateGroups.Item item = clickedMessage(e);
+        if (item != null) {
+            openMessage(item.message());
+        }
+    }
+
+    private static DateGroups.Item clickedMessage(MouseEvent e) {
+        Node n = e.getPickResult().getIntersectedNode();
+        while (n != null) {
+            if (n instanceof ListCell<?> cell && cell.getItem() instanceof DateGroups.Item item) {
+                return item;
+            }
+            n = n.getParent();
+        }
+        return null;
+    }
+
+    /** Enter on the list. */
+    private void openSelected() {
+        if (messageList.getSelectionModel().getSelectedItem() instanceof DateGroups.Item item) {
+            openMessage(item.message());
+        }
     }
 
     // ---- behaviour ---------------------------------------------------------------------
@@ -604,11 +679,15 @@ final class MainWindow {
             search.clear(); // a new folder starts unfiltered
         }
         currentFolder = folder;
+        boolean leaveReader = !sameFolder || draftsMode;
         if (draftsMode) {
             draftsMode = false;
             listPane.getChildren().setAll(messageList);
         }
         showMail();
+        if (leaveReader && composeView == null) {
+            showMessageList();
+        }
         service.trashFolder().thenAccept(t -> Platform.runLater(() -> trashName = t));
         crumb.setText(service.accountEmail() + "  ›  " + FolderOrder.displayName(folder.fullName()));
         reader.setDraftMode(false);
@@ -657,6 +736,9 @@ final class MainWindow {
         }
         currentMessage = null;
         reader.clear();
+        if (reading) {
+            showMessageList();
+        }
     }
 
     private void openMessage(CachedMessage m) {
@@ -669,6 +751,7 @@ final class MainWindow {
         }
         currentMessage = m;
         currentMessageFolderId = folder.id();
+        showReader();
         reader.show(folder, m);
         if (!m.seen()) {
             setSeen(folder, m, true); // opened = read, like every mail app
@@ -813,6 +896,9 @@ final class MainWindow {
         hidden.add(f.id() + ":" + m.uid());
         currentMessage = null;
         reader.clear();
+        if (reading) {
+            showMessageList();
+        }
         render(shown, -1);
         List<DateGroups.Row> rows = messageList.getItems();
         if (rows.isEmpty()) {
@@ -875,6 +961,7 @@ final class MainWindow {
                 status.setText("Search failed: " + reason(err));
                 return;
             }
+            showListPane();
             render(msgs, currentMessage == null ? -1 : currentMessage.uid());
             status.setText(msgs.size() + (msgs.size() == 1 ? " match" : " matches") + " \u00b7 Enter searches the server");
         }));
@@ -897,6 +984,7 @@ final class MainWindow {
                 status.setText("Server search failed: " + reason(err));
                 return;
             }
+            showListPane();
             render(msgs, -1);
             status.setText(msgs.size() + " found on the server");
         }));
@@ -934,7 +1022,7 @@ final class MainWindow {
         compose(draft, null);
     }
 
-    /** Writing happens on the right, where the reader was; whatever was being written is kept as a draft. */
+    /** Writing replaces the list or the open message; whatever was being written is kept as a draft. */
     private void compose(Draft draft, Long draftId) {
         if (current == null) {
             return;
@@ -953,8 +1041,12 @@ final class MainWindow {
             if (composeView == self[0]) {
                 composeView = null;
                 composeDraftId = null;
-                rightPane.getChildren().setAll(reader.node());
                 draftsList.clearSelection();
+                if (reading && currentMessage != null) {
+                    mainPane.getChildren().setAll(reader.node());
+                } else {
+                    showListPane();
+                }
             }
         }, text -> {
             if (text != null) {
@@ -967,7 +1059,7 @@ final class MainWindow {
         self[0] = view;
         composeView = view;
         composeDraftId = draftId;
-        rightPane.getChildren().setAll(view.node());
+        mainPane.getChildren().setAll(view.node());
         view.focus();
     }
 
@@ -985,10 +1077,11 @@ final class MainWindow {
         }));
     }
 
-    /** Drafts in the list pane; picking one continues it on the right. */
+    /** Drafts fill the card; picking one continues it in place of the list. */
     private void showDrafts() {
         showMail();
         draftsMode = true;
+        reading = false;
         currentFolder = null;
         currentMessage = null;
         folderList.getSelectionModel().clearSelection();
@@ -997,6 +1090,7 @@ final class MainWindow {
         draftsList.show(service);
         if (composeView == null) {
             reader.clear();
+            showMessageList();
         }
     }
 

@@ -89,8 +89,9 @@ final class ReaderPane {
     private final Button readButton = iconButton(readIcon, "Mark unread", "Mark unread  (U)");
     private final Button starButton = iconButton(starIcon, "Star", "Star  (S)");
     private final Button moveButton = iconButton(moveIcon, "Move", "Move to folder  (V)");
+    private final Button backButton = new Button("Back");
     private final Region actionsSpacer = new Region();
-    private final HBox actions = new HBox(6, replyButton, replyAllButton, forwardButton, editDraftButton,
+    private final HBox actions = new HBox(6, backButton, replyButton, replyAllButton, forwardButton, editDraftButton,
             actionsSpacer, archiveButton, trashButton, readButton, starButton, moveButton);
     private ParsedMessage parsed;
     private String currentPage = "";
@@ -136,11 +137,13 @@ final class ReaderPane {
         editDraftButton.getStyleClass().add("accent");
         setDraftMode(false);
         HBox.setHgrow(actionsSpacer, Priority.ALWAYS);
-        for (Button b : new Button[]{replyButton, replyAllButton, forwardButton, editDraftButton,
+        for (Button b : new Button[]{backButton, replyButton, replyAllButton, forwardButton, editDraftButton,
                 archiveButton, trashButton, readButton, starButton, moveButton}) {
             b.getStyleClass().add("reader-action");
             b.setFocusTraversable(false);
         }
+        backButton.setAccessibleText("Back to the list");
+        tip(backButton, "Back to the list  (Esc)");
         actions.setAlignment(Pos.CENTER_LEFT);
         actions.getStyleClass().add("reader-actions");
         // Icon buttons take the text buttons' border box; the glyph matches the label height.
@@ -156,6 +159,11 @@ final class ReaderPane {
 
     Node node() {
         return root;
+    }
+
+    /** Returns to the message list. */
+    void setBack(Runnable back) {
+        backButton.setOnAction(e -> back.run());
     }
 
     /** What the Reply, Reply all, Forward and Edit draft buttons do. */

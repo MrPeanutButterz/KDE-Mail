@@ -23,8 +23,8 @@ import java.time.format.DateTimeFormatter;
 import java.util.function.LongConsumer;
 
 /**
- * The saved drafts, shown in the list pane of the main window (Drafts in the sidebar).
- * Selecting one continues it on the right; Delete removes it after a confirmation.
+ * The saved drafts, shown in place of the message list (Drafts in the sidebar).
+ * Selecting one continues it in place of the list; Delete removes it after a confirmation.
  */
 final class DraftsList {
 
@@ -63,6 +63,10 @@ final class DraftsList {
 
     Node node() {
         return list;
+    }
+
+    void focus() {
+        list.requestFocus();
     }
 
     /** Loads the drafts of this mailbox. */

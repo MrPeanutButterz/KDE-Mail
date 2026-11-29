@@ -6,10 +6,12 @@ import javafx.geometry.Pos;
 import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
+import javafx.scene.control.OverrunStyle;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
-import javafx.scene.layout.VBox;
+import javafx.scene.layout.StackPane;
+import javafx.scene.shape.SVGPath;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -17,14 +19,16 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 
 /**
- * One row of the message list: either a group header ("Today  3") or a compact
- * two-line message row (sender + time, then subject), with a dot for unread mail.
+ * One row of the message list: either a group header ("Today  3") or a single line
+ * (read/unread icon, sender, subject, marks, time). Unread mail uses a closed envelope,
+ * read mail an open one.
  */
 final class MessageCell extends ListCell<DateGroups.Row> {
 
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMM");
     private static final DateTimeFormatter DAY_YEAR = DateTimeFormatter.ofPattern("d MMM yyyy");
+    private static final double ICON = 15;
 
     // header
     private final Label groupLabel = new Label();
@@ -32,12 +36,13 @@ final class MessageCell extends ListCell<DateGroups.Row> {
     private final HBox header = new HBox(8, groupLabel, groupCount);
 
     // message
-    private final Region unreadDot = new Region();
+    private final SVGPath stateIcon = new SVGPath();
+    private final StackPane stateBox = new StackPane();
     private final Label sender = new Label();
+    private final Label subject = new Label();
     private final Label marks = new Label();
     private final Label time = new Label();
-    private final Label subject = new Label();
-    private final VBox item;
+    private final HBox item;
 
     MessageCell() {
         groupLabel.getStyleClass().add("group-label");
@@ -45,20 +50,43 @@ final class MessageCell extends ListCell<DateGroups.Row> {
         header.setAlignment(Pos.CENTER_LEFT);
         header.getStyleClass().add("group-header");
 
-        unreadDot.getStyleClass().add("unread-dot");
+        stateIcon.getStyleClass().add("mail-state");
+        stateIcon.setMouseTransparent(true);
+        stateIcon.setManaged(false);
+        stateBox.getChildren().add(stateIcon);
+        stateBox.setMinSize(16, 16);
+        stateBox.setPrefSize(16, 16);
+        stateBox.setMaxSize(16, 16);
+        stateBox.setMouseTransparent(true);
+
         sender.getStyleClass().add("sender");
+        sender.setMinWidth(80);
+        sender.setPrefWidth(180);
+        sender.setMaxWidth(240);
+        sender.setTextOverrun(OverrunStyle.ELLIPSIS);
+        subject.getStyleClass().add("subject");
+        subject.setMinWidth(0);
+        subject.setTextOverrun(OverrunStyle.ELLIPSIS);
+        HBox.setHgrow(subject, Priority.ALWAYS);
         marks.getStyleClass().add("marks");
         time.getStyleClass().add("time");
-        subject.getStyleClass().add("subject");
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
-        sender.setMinWidth(0);
-        HBox top = new HBox(6, unreadDot, sender, spacer, marks, time);
-        top.setAlignment(Pos.CENTER_LEFT);
-        item = new VBox(2, top, subject);
+        time.setMinWidth(Region.USE_PREF_SIZE);
+        item = new HBox(12, stateBox, sender, subject, marks, time);
+        item.setAlignment(Pos.CENTER_LEFT);
         item.getStyleClass().add("message-row");
 
         setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+    }
+
+    @Override
+    protected void layoutChildren() {
+        super.layoutChildren();
+        if (getGraphic() instanceof Region graphic) {
+            double w = getWidth() - snappedLeftInset() - snappedRightInset();
+            if (w > 0 && Math.abs(graphic.getPrefWidth() - w) > 1) {
+                graphic.setPrefWidth(w);
+            }
+        }
     }
 
     @Override
@@ -99,11 +127,18 @@ final class MessageCell extends ListCell<DateGroups.Row> {
             sb.append(sb.isEmpty() ? "" : " ").append("att");
         }
         marks.setText(sb.toString());
+        boolean marked = !sb.isEmpty();
+        marks.setVisible(marked);
+        marks.setManaged(marked);
+
+        boolean unread = !m.seen();
+        Icons.showAt(stateIcon, unread ? Icons.MAIL : Icons.MAIL_OPEN, ICON);
         item.getStyleClass().remove("unread");
-        if (!m.seen()) {
+        stateIcon.getStyleClass().remove("unread");
+        if (unread) {
             item.getStyleClass().add("unread");
+            stateIcon.getStyleClass().add("unread");
         }
-        unreadDot.setVisible(!m.seen());
     }
 
     private static String when(CachedMessage m) {

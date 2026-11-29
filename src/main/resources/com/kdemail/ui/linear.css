@@ -129,17 +129,6 @@
     -fx-text-fill: -kd-text-3;
 }
 
-.split-pane {
-    -fx-background-color: transparent;
-    -fx-background-insets: 0;
-    -fx-padding: 0;
-}
-
-.split-pane > .split-pane-divider {
-    -fx-background-color: -kd-divider;
-    -fx-padding: 0 0.5 0 0.5;
-}
-
 /* ---- message list ---------------------------------------------------------- */
 
 .message-list .list-cell {
@@ -148,7 +137,7 @@
 }
 
 .message-list .item-cell {
-    -fx-padding: 7 14 7 10;
+    -fx-padding: 0;
     -fx-border-color: transparent transparent -kd-divider transparent;
 }
 
@@ -177,13 +166,21 @@
     -fx-text-fill: -kd-text-3;
 }
 
-.unread-dot {
-    -fx-min-width: 6;
-    -fx-min-height: 6;
-    -fx-max-width: 6;
-    -fx-max-height: 6;
-    -fx-background-color: -kd-accent;
-    -fx-background-radius: 3;
+.message-row {
+    -fx-padding: 8 16 8 14;
+    -fx-alignment: center-left;
+    -fx-spacing: 12;
+}
+
+.mail-state {
+    -fx-fill: transparent;
+    -fx-stroke: -kd-text-3;
+    -fx-stroke-line-cap: butt;
+    -fx-stroke-line-join: miter;
+}
+
+.mail-state.unread {
+    -fx-stroke: -kd-accent;
 }
 
 .sender {
@@ -195,9 +192,7 @@
 }
 
 .subject {
-    -fx-font-size: 12px;
     -fx-text-fill: -kd-text-2;
-    -fx-padding: 0 0 0 12;
 }
 
 .time,
