@@ -77,7 +77,8 @@ final class ReaderPane {
     private final Button replyButton = new Button("Reply");
     private final Button replyAllButton = new Button("Reply all");
     private final Button forwardButton = new Button("Forward");
-    private final HBox actions = new HBox(6, replyButton, replyAllButton, forwardButton);
+    private final Button editDraftButton = new Button("Edit draft");
+    private final HBox actions = new HBox(6, replyButton, replyAllButton, forwardButton, editDraftButton);
     private ParsedMessage parsed;
     private String currentPage = "";
     private boolean dark;
@@ -118,7 +119,9 @@ final class ReaderPane {
 
         web.getStyleClass().add("reader-web");
         VBox.setVgrow(web, Priority.ALWAYS);
-        for (Button b : new Button[]{replyButton, replyAllButton, forwardButton}) {
+        editDraftButton.getStyleClass().add("accent");
+        setDraftMode(false);
+        for (Button b : new Button[]{replyButton, replyAllButton, forwardButton, editDraftButton}) {
             b.getStyleClass().add("reader-action");
             b.setFocusTraversable(false);
         }
@@ -135,11 +138,20 @@ final class ReaderPane {
         return root;
     }
 
-    /** What the Reply, Reply all and Forward buttons do. */
-    void setActions(Runnable reply, Runnable replyAll, Runnable forward) {
+    /** What the Reply, Reply all, Forward and Edit draft buttons do. */
+    void setActions(Runnable reply, Runnable replyAll, Runnable forward, Runnable editDraft) {
         replyButton.setOnAction(e -> reply.run());
         replyAllButton.setOnAction(e -> replyAll.run());
         forwardButton.setOnAction(e -> forward.run());
+        editDraftButton.setOnAction(e -> editDraft.run());
+    }
+
+    /** In the Drafts folder the only action is to continue the draft. */
+    void setDraftMode(boolean drafts) {
+        show(editDraftButton, drafts);
+        show(replyButton, !drafts);
+        show(replyAllButton, !drafts);
+        show(forwardButton, !drafts);
     }
 
     /** The open message once it has loaded, else null. */

@@ -3,6 +3,7 @@ package com.kdemail.ui;
 import com.kdemail.app.MailService;
 import com.kdemail.mail.Draft;
 import com.kdemail.mail.ParsedMessage;
+import javafx.animation.PauseTransition;
 import javafx.application.Platform;
 import javafx.geometry.Pos;
 import javafx.scene.Scene;
@@ -31,11 +32,15 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletionException;
 import java.util.function.Consumer;
+import javafx.util.Duration;
 
 /**
  * A separate window for writing a message, in the same Linear style: borderless fields
  * for To, Cc and Subject, a plain-text body, attachment chips and a footer with Send.
- * Ctrl/Cmd+Enter sends, Esc closes (asking first if something was written).
+ *
+ * <p>Drafts: three seconds after you stop typing the draft is saved locally. Closing the
+ * window (or Esc) keeps it as a draft and puts a copy in the server's Drafts folder;
+ * Discard throws it away; sending removes it.
  */
 final class ComposeWindow {
 
@@ -57,16 +62,27 @@ final class ComposeWindow {
     private final Button send = new Button("Send");
     private final List<ParsedMessage.Attachment> attachments = new ArrayList<>();
     private final Draft initial;
+    private final Label savedHint = new Label();
+    private final PauseTransition autosave = new PauseTransition(Duration.seconds(3));
+    private Long draftId;
+    private Draft lastSaved;
+    private boolean serverCopyCurrent;
     private boolean sending;
+    private boolean closed;
 
     /**
-     * @param onDone called on the JavaFX thread with a short message for a toast
-     *               ("Sent", or that it waits in the Outbox) once the window closed
+     * @param draftId the saved draft being continued, or null for a new message
+     * @param onDone  called on the JavaFX thread with a short message for a toast
+     *                ("Message sent", "Draft saved", ...) once the window closed
      */
-    ComposeWindow(MailService service, Draft draft, Window owner, boolean dark, Consumer<String> onDone) {
+    ComposeWindow(MailService service, Draft draft, Long draftId, Window owner, boolean dark,
+                  Consumer<String> onDone) {
         this.service = service;
         this.onDone = onDone;
         this.initial = draft;
+        this.draftId = draftId;
+        this.lastSaved = draftId == null ? null : draft;
+        this.serverCopyCurrent = draftId != null;
 
         to.setText(draft.to());
         cc.setText(draft.cc());
@@ -111,7 +127,7 @@ final class ComposeWindow {
         attach.setOnAction(e -> attachFiles());
         Button discard = new Button("Discard");
         discard.getStyleClass().add("compose-secondary");
-        discard.setOnAction(e -> close(true));
+        discard.setOnAction(e -> discard());
         send.getStyleClass().addAll("accent", "compose-send");
         send.setDefaultButton(false);
         send.setOnAction(e -> send());
@@ -122,7 +138,8 @@ final class ComposeWindow {
         HBox.setHgrow(spacer, Priority.ALWAYS);
         Label hint = new Label("Ctrl+Enter to send");
         hint.getStyleClass().add("compose-hint");
-        HBox footer = new HBox(8, error, spacer, hint, attach, discard, send);
+        savedHint.getStyleClass().add("compose-hint");
+        HBox footer = new HBox(8, error, savedHint, spacer, hint, attach, discard, send);
         footer.setAlignment(Pos.CENTER_LEFT);
         footer.getStyleClass().add("compose-footer");
 
@@ -139,14 +156,20 @@ final class ComposeWindow {
                 send();
                 e.consume();
             } else if (e.getCode() == KeyCode.ESCAPE) {
-                close(true);
+                closeKeepingDraft();
                 e.consume();
             }
         });
         stage.setOnCloseRequest(e -> {
             e.consume();
-            close(true);
+            closeKeepingDraft();
         });
+
+        // Autosave a few seconds after the last change.
+        autosave.setOnFinished(e -> saveDraft(false));
+        for (javafx.scene.control.TextInputControl field : List.of(to, cc, subject, body)) {
+            field.textProperty().addListener((obs, old, now) -> changed());
+        }
 
         stage.setTitle(draft.subject().isBlank() ? "New message" : draft.subject());
         subject.textProperty().addListener((obs, old, s) -> stage.setTitle(s.isBlank() ? "New message" : s));
@@ -201,10 +224,79 @@ final class ComposeWindow {
                 error.setText(reason(err)); // e.g. a typo in an address: keep the window open
                 return;
             }
+            autosave.stop();
+            if (draftId != null) {
+                service.deleteDraft(draftId); // sent (or queued): the draft is done
+            }
+            closed = true;
             stage.close();
             onDone.accept(result.sent() ? "Message sent"
                     : "Couldn't send now, waiting in the Outbox · " + result.problem());
         }));
+    }
+
+    // ---- drafts ------------------------------------------------------------------------
+
+    private void changed() {
+        serverCopyCurrent = false;
+        savedHint.setText("");
+        autosave.playFromStart();
+    }
+
+    /** Saves locally; with {@code toServer} also replaces the copy in the server's Drafts folder. */
+    private java.util.concurrent.CompletableFuture<Void> saveDraft(boolean toServer) {
+        Draft d = current();
+        if (sending || (d.isBlank() && draftId == null) || (!toServer && d.equals(lastSaved))) {
+            return java.util.concurrent.CompletableFuture.completedFuture(null);
+        }
+        return service.saveDraft(draftId, d, toServer).thenAccept(id -> Platform.runLater(() -> {
+            draftId = id;
+            lastSaved = d;
+            if (toServer) {
+                serverCopyCurrent = true;
+            }
+            savedHint.setText("Draft saved");
+        }));
+    }
+
+    /** Esc or the window's close button: keep what was written as a draft. */
+    private void closeKeepingDraft() {
+        if (sending || closed) {
+            return;
+        }
+        autosave.stop();
+        Draft d = current();
+        closed = true;
+        stage.close();
+        if (d.isBlank()) {
+            if (draftId != null) {
+                service.deleteDraft(draftId); // emptied out: nothing to keep
+            }
+            onDone.accept(null);
+            return;
+        }
+        if (serverCopyCurrent && d.equals(lastSaved)) {
+            onDone.accept(null); // nothing changed since it was opened or saved
+            return;
+        }
+        saveDraft(true).whenComplete((v, err) -> Platform.runLater(() ->
+                onDone.accept(err == null ? "Draft saved" : "Couldn't save the draft: " + reason(err))));
+    }
+
+    private void discard() {
+        if (sending || closed) {
+            return;
+        }
+        if (!current().isBlank() && !confirm("Discard this draft?", "What you wrote will be lost.")) {
+            return;
+        }
+        autosave.stop();
+        if (draftId != null) {
+            service.deleteDraft(draftId);
+        }
+        closed = true;
+        stage.close();
+        onDone.accept(null);
     }
 
     private void attachFiles() {
@@ -229,6 +321,7 @@ final class ComposeWindow {
             }
         }
         refreshAttachments();
+        changed();
     }
 
     private void refreshAttachments() {
@@ -239,22 +332,11 @@ final class ComposeWindow {
             chip.setOnAction(e -> {
                 attachments.remove(a);
                 refreshAttachments();
+                changed();
             });
             attachmentsPane.getChildren().add(chip);
         }
         show(attachmentsPane, !attachments.isEmpty());
-    }
-
-    private void close(boolean ask) {
-        if (sending) {
-            return;
-        }
-        Draft now = current();
-        boolean changed = !now.equals(initial) && !now.isBlank();
-        if (ask && changed && !confirm("Discard this message?", "What you wrote will be lost.")) {
-            return;
-        }
-        stage.close();
     }
 
     private boolean confirm(String header, String text) {

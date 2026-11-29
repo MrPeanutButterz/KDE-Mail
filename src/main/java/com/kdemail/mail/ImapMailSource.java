@@ -139,7 +139,7 @@ public final class ImapMailSource implements MailSource {
             return null; // Gmail already files everything sent through its SMTP in Sent Mail
         }
         try {
-            Folder sent = findSentFolder();
+            Folder sent = findSpecialFolder("\\Sent", SENT_NAMES);
             if (sent == null) {
                 return null;
             }
@@ -153,20 +153,89 @@ public final class ImapMailSource implements MailSource {
         }
     }
 
-    /** The folder the server marks as \\Sent (RFC 6154), else the usual names. */
-    private Folder findSentFolder() throws MessagingException {
+    private static final java.util.Set<String> SENT_NAMES = java.util.Set.of(
+            "sent", "sent items", "sent mail", "sent messages", "verzonden", "verzonden items");
+    private static final java.util.Set<String> DRAFT_NAMES = java.util.Set.of(
+            "drafts", "draft", "concepten", "concept");
+
+    @Override
+    public String draftsFolder() throws MailException {
+        try {
+            Folder f = findSpecialFolder("\\Drafts", DRAFT_NAMES);
+            return f == null ? null : f.getFullName();
+        } catch (MessagingException e) {
+            throw new MailException("Couldn't look up the Drafts folder: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public void replaceDraft(byte[] raw, String oldMessageId) throws MailException {
+        try {
+            Folder drafts = findSpecialFolder("\\Drafts", DRAFT_NAMES);
+            if (drafts == null) {
+                return; // no Drafts folder on this server: the local draft is all there is
+            }
+            drafts.open(Folder.READ_WRITE);
+            try {
+                markDeleted(drafts, oldMessageId);
+                MimeMessage copy = new MimeMessage(Session.getInstance(new java.util.Properties()),
+                        new java.io.ByteArrayInputStream(raw));
+                copy.setFlag(Flags.Flag.DRAFT, true);
+                copy.setFlag(Flags.Flag.SEEN, true);
+                drafts.appendMessages(new Message[]{copy});
+            } finally {
+                drafts.close(true); // expunge the old copy
+            }
+        } catch (MessagingException e) {
+            throw new MailException("Couldn't save the draft on the server: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public void deleteDraft(String messageId) throws MailException {
+        if (messageId == null) {
+            return;
+        }
+        try {
+            Folder drafts = findSpecialFolder("\\Drafts", DRAFT_NAMES);
+            if (drafts == null) {
+                return;
+            }
+            drafts.open(Folder.READ_WRITE);
+            try {
+                markDeleted(drafts, messageId);
+            } finally {
+                drafts.close(true);
+            }
+        } catch (MessagingException e) {
+            throw new MailException("Couldn't remove the draft from the server: " + e.getMessage(), e);
+        }
+    }
+
+    private static void markDeleted(Folder folder, String messageId) throws MessagingException {
+        if (messageId == null) {
+            return;
+        }
+        for (Message m : folder.search(new jakarta.mail.search.MessageIDTerm(messageId))) {
+            m.setFlag(Flags.Flag.DELETED, true);
+        }
+    }
+
+    /**
+     * The folder the server flags with a special use (RFC 6154, e.g. \\Sent or \\Drafts),
+     * else the first one with one of the usual names.
+     */
+    private Folder findSpecialFolder(String specialUse, java.util.Set<String> names) throws MessagingException {
         Folder byName = null;
         for (Folder f : store.getDefaultFolder().list("*")) {
             if (f instanceof org.eclipse.angus.mail.imap.IMAPFolder imap) {
                 for (String attr : imap.getAttributes()) {
-                    if ("\\Sent".equalsIgnoreCase(attr)) {
+                    if (specialUse.equalsIgnoreCase(attr)) {
                         return f;
                     }
                 }
             }
-            String name = f.getName().toLowerCase(java.util.Locale.ROOT);
-            if (byName == null && (name.equals("sent") || name.equals("sent items") || name.equals("sent mail")
-                    || name.equals("sent messages") || name.equals("verzonden") || name.equals("verzonden items"))) {
+            if (byName == null && names.contains(f.getName().toLowerCase(java.util.Locale.ROOT))) {
                 byName = f;
             }
         }

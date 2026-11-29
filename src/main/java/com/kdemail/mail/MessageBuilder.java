@@ -28,12 +28,30 @@ public final class MessageBuilder {
     private MessageBuilder() {
     }
 
+    /** The bytes of a draft copy, and its Message-ID so the copy can be replaced later. */
+    public record Built(byte[] raw, String messageId) {
+    }
+
+    /** A message ready to send: every address must be valid and there must be a recipient. */
     public static byte[] build(AccountConfig account, Draft draft) throws MailException {
         InternetAddress[] to = parse(draft.to());
         InternetAddress[] cc = parse(draft.cc());
         if (to.length == 0 && cc.length == 0) {
             throw new MailException("Add at least one recipient.", null);
         }
+        return build(account, draft, to, cc).raw();
+    }
+
+    /**
+     * A copy for the server's Drafts folder. Half-typed addresses are fine here: anything
+     * that doesn't parse yet is simply left out of the copy (it stays in the local draft).
+     */
+    public static Built buildDraft(AccountConfig account, Draft draft) throws MailException {
+        return build(account, draft, lenient(draft.to()), lenient(draft.cc()));
+    }
+
+    private static Built build(AccountConfig account, Draft draft, InternetAddress[] to, InternetAddress[] cc)
+            throws MailException {
         try {
             Properties props = new Properties();
             props.put("mail.from", account.email()); // the Message-ID uses this domain
@@ -75,7 +93,7 @@ public final class MessageBuilder {
 
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             m.writeTo(out);
-            return out.toByteArray();
+            return new Built(out.toByteArray(), m.getMessageID());
         } catch (MessagingException | IOException e) {
             throw new MailException("Could not build the message: " + e.getMessage(), e);
         }
@@ -86,6 +104,23 @@ public final class MessageBuilder {
         return name == null || name.isBlank()
                 ? new InternetAddress(account.email(), true)
                 : new InternetAddress(account.email(), name, "UTF-8");
+    }
+
+    private static InternetAddress[] lenient(String list) {
+        if (list == null || list.isBlank()) {
+            return new InternetAddress[0];
+        }
+        java.util.List<InternetAddress> ok = new java.util.ArrayList<>();
+        for (String part : list.replace(';', ',').split(",")) {
+            try {
+                InternetAddress a = new InternetAddress(part.strip(), true);
+                a.validate();
+                ok.add(a);
+            } catch (AddressException e) {
+                // not finished yet; skip in the server copy
+            }
+        }
+        return ok.toArray(new InternetAddress[0]);
     }
 
     /** Strict parsing, so a typo is caught before anything is sent. */

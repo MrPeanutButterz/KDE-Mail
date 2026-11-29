@@ -63,6 +63,7 @@ final class MainWindow {
     private final Button themeToggle = new Button();
     private Theme theme = Theme.LIGHT;
     private final Label outboxLabel = new Label();
+    private final Button draftsButton = new Button("Drafts");
     private Scene scene;
 
     private FolderState currentFolder;
@@ -84,7 +85,7 @@ final class MainWindow {
         this.service = service;
         this.settings = settings;
         this.reader = new ReaderPane(service, host);
-        reader.setActions(() -> reply(false), () -> reply(true), this::forward);
+        reader.setActions(() -> reply(false), () -> reply(true), this::forward, this::editServerDraft);
         build();
     }
 
@@ -94,6 +95,8 @@ final class MainWindow {
 
     /** Shows the cache first, then syncs with the server. */
     void start() {
+        refreshDrafts();
+        refreshOutbox();
         reloadFolders().thenRun(() -> Platform.runLater(this::sync));
     }
 
@@ -208,7 +211,12 @@ final class MainWindow {
         newMessage.setFocusTraversable(false);
         newMessage.setOnAction(e -> compose(Draft.empty()));
 
-        VBox sidebar = new VBox(account, newMessage, section, folderList);
+        draftsButton.getStyleClass().add("drafts-button");
+        draftsButton.setMaxWidth(Double.MAX_VALUE);
+        draftsButton.setFocusTraversable(false);
+        draftsButton.setOnAction(e -> showDrafts());
+
+        VBox sidebar = new VBox(account, newMessage, draftsButton, section, folderList);
         sidebar.getStyleClass().add("sidebar");
         sidebar.setPrefWidth(232);
         sidebar.setMinWidth(180);
@@ -281,6 +289,12 @@ final class MainWindow {
     private void openFolder(FolderState folder) {
         currentFolder = folder;
         crumb.setText(service.accountEmail() + "  ›  " + FolderOrder.displayName(folder.fullName()));
+        reader.setDraftMode(false);
+        service.draftsFolder().thenAccept(drafts -> Platform.runLater(() -> {
+            if (currentFolder != null && currentFolder.id() == folder.id()) {
+                reader.setDraftMode(folder.fullName().equals(drafts));
+            }
+        }));
         long keepUid = currentMessage != null && currentMessageFolderId == folder.id() ? currentMessage.uid() : -1;
         service.messages(folder.id()).whenComplete((msgs, err) -> Platform.runLater(() -> {
             if (currentFolder == null || currentFolder.id() != folder.id()) {
@@ -339,14 +353,49 @@ final class MainWindow {
     // ---- writing -----------------------------------------------------------------------
 
     private void compose(Draft draft) {
+        compose(draft, null);
+    }
+
+    private void compose(Draft draft, Long draftId) {
         if (scene == null) {
             return;
         }
-        new ComposeWindow(service, draft, scene.getWindow(), theme == Theme.DARK, text -> {
-            showToast(text);
+        new ComposeWindow(service, draft, draftId, scene.getWindow(), theme == Theme.DARK, text -> {
+            if (text != null) {
+                showToast(text);
+            }
             refreshOutbox();
+            refreshDrafts();
             reloadFolders();
         }).show();
+    }
+
+    /** Continues a saved draft. */
+    private void openDraft(long id) {
+        service.loadDraft(id).thenAccept(d -> Platform.runLater(() -> {
+            if (d != null) {
+                compose(d, id);
+            }
+        }));
+    }
+
+    private void showDrafts() {
+        if (scene != null) {
+            new DraftsWindow(service, scene.getWindow(), theme == Theme.DARK, this::openDraft, this::refreshDrafts).show();
+        }
+    }
+
+    /** A draft in the server's Drafts folder (maybe started on another device): edit it here. */
+    private void editServerDraft() {
+        ParsedMessage m = reader.loaded();
+        if (m != null) {
+            service.openServerDraft(m).thenAccept(id -> Platform.runLater(() -> openDraft(id)));
+        }
+    }
+
+    private void refreshDrafts() {
+        service.draftCount().whenComplete((n, err) -> Platform.runLater(() ->
+                draftsButton.setText(err != null || n == 0 ? "Drafts" : "Drafts  ·  " + n)));
     }
 
     private void reply(boolean all) {

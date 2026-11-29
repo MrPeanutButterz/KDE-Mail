@@ -35,6 +35,23 @@ public interface MailSource extends AutoCloseable {
      */
     String appendToSent(byte[] raw) throws MailException;
 
+    /** Full name of the server's Drafts folder, or null when there is none. */
+    default String draftsFolder() throws MailException {
+        return null;
+    }
+
+    /**
+     * Puts a draft copy in the Drafts folder, removing the previous copy of the same draft.
+     *
+     * @param oldMessageId Message-ID of the copy to replace, or null for a new draft
+     */
+    default void replaceDraft(byte[] raw, String oldMessageId) throws MailException {
+    }
+
+    /** Removes a draft copy from the Drafts folder (after sending or discarding). */
+    default void deleteDraft(String messageId) throws MailException {
+    }
+
     @Override
     void close();
 }

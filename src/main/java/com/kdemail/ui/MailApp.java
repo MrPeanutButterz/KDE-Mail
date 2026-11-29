@@ -2,11 +2,14 @@ package com.kdemail.ui;
 
 import atlantafx.base.theme.PrimerDark;
 import atlantafx.base.theme.PrimerLight;
+import com.kdemail.app.Composer;
 import com.kdemail.app.MailService;
 import com.kdemail.app.Settings;
 import com.kdemail.config.AccountConfig;
+import com.kdemail.mail.Draft;
 import com.kdemail.mail.IdleWatcher;
 import com.kdemail.mail.ImapMailSource;
+import com.kdemail.mail.MailException;
 import com.kdemail.mail.MessageBuilder;
 import com.kdemail.mail.SmtpTransport;
 import com.kdemail.store.MailRepository;
@@ -52,7 +55,17 @@ public final class MailApp extends Application {
 
         service = new MailService(account.email(), new ImapMailSource(account), repository,
                 MessageCache.openDefault(), new SmtpTransport(account),
-                draft -> MessageBuilder.build(account, draft));
+                new Composer() {
+                    @Override
+                    public byte[] build(Draft draft) throws MailException {
+                        return MessageBuilder.build(account, draft);
+                    }
+
+                    @Override
+                    public MessageBuilder.Built buildDraft(Draft draft) throws MailException {
+                        return MessageBuilder.buildDraft(account, draft);
+                    }
+                });
         window = new MainWindow(service, getHostServices(), settings);
 
         Scene scene = new Scene(window.root(), 1200, 760);

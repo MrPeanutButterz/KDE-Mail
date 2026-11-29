@@ -27,6 +27,7 @@ Milestones 1–6 of the spec: IMAP sync, H2 cache, a Linear-style desktop window
 - A copy goes into your Sent folder (found by its IMAP `\Sent` flag or its name). Gmail does this itself, so it's skipped there
 - Server unreachable? The message waits in the **Outbox** (shown in the header) and is sent automatically when you're back online, or when you click it
 - Set `name=` in `account.properties` to choose the name people see
+- **Drafts**: saved locally three seconds after you stop typing, so nothing is lost if the app crashes. Closing the window (or `Esc`) keeps it as a draft and puts a copy in the server's Drafts folder, so your phone sees it too; **Discard** throws it away; sending removes it. Continue one via **Drafts** in the sidebar, or open a draft from another device in the Drafts folder and click **Edit draft**
 
 **Safe HTML and attachments (milestone 5)**
 
@@ -97,7 +98,7 @@ src/main/java/com/kdemail/
             IdleWatcher        IMAP IDLE on the inbox, keepalive, reconnect with Backoff
             MailSource         interface, so the sync can be tested without a server
             MessageParts       .eml to HTML/text, attachments, inline images, AuthResults
-  store/    MailRepository     H2 schema and queries (folders, messages, trusted senders, outbox)
+  store/    MailRepository     H2 schema and queries (folders, messages, trusted senders, outbox, drafts)
             MessageCache       downloaded .eml files on disk
   sync/     SyncService        UIDVALIDITY check + incremental fetch per folder
   app/      MailService        runs all mail and database work on one background thread
@@ -105,7 +106,7 @@ src/main/java/com/kdemail/
             FolderOrder        Inbox first, display names
             HtmlSanitizer      jsoup allow-list, image blocking, CSP page
             Replies            Reply / Reply all / Forward drafts
-  ui/       MailApp            JavaFX app; MainWindow, ReaderPane, ComposeWindow, FolderCell, MessageCell, DesktopNotifier
+  ui/       MailApp            JavaFX app; MainWindow, ReaderPane, ComposeWindow, DraftsWindow, FolderCell, MessageCell, DesktopNotifier
 src/main/resources/com/kdemail/ui/linear.css   the Linear-style theme
   Launcher.java                desktop entry point
   Main.java                    console run: sync, then print the newest inbox messages
@@ -113,7 +114,6 @@ src/main/resources/com/kdemail/ui/linear.css   the Linear-style theme
 
 ## Next
 
-- Drafts saved locally and to the server's Drafts folder
 
 - Command menu (Ctrl+K), more shortcuts
 - Flag sync and removal of messages deleted on the server

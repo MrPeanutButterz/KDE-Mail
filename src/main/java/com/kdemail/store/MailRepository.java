@@ -1,6 +1,8 @@
 package com.kdemail.store;
 
+import com.kdemail.mail.Draft;
 import com.kdemail.mail.MessageHeader;
+import com.kdemail.mail.ParsedMessage;
 
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -85,6 +87,27 @@ public final class MailRepository implements AutoCloseable {
                         attempts      INT NOT NULL DEFAULT 1,
                         last_error    VARCHAR,
                         created_at    TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+                    )""");
+            st.execute("""
+                    CREATE TABLE IF NOT EXISTS draft (
+                        id                BIGINT AUTO_INCREMENT PRIMARY KEY,
+                        account_email     VARCHAR(320) NOT NULL,
+                        to_addrs          VARCHAR,
+                        cc_addrs          VARCHAR,
+                        subject           VARCHAR,
+                        body              VARCHAR,
+                        in_reply_to       VARCHAR(1000),
+                        refs              VARCHAR,
+                        server_message_id VARCHAR(1000),
+                        updated_at        TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+                    )""");
+            st.execute("""
+                    CREATE TABLE IF NOT EXISTS draft_attachment (
+                        draft_id  BIGINT NOT NULL REFERENCES draft(id) ON DELETE CASCADE,
+                        pos       INT NOT NULL,
+                        file_name VARCHAR,
+                        mime_type VARCHAR(255),
+                        data      BLOB NOT NULL
                     )""");
         }
     }
@@ -239,6 +262,174 @@ public final class MailRepository implements AutoCloseable {
             ps.setString(2, address.toLowerCase(java.util.Locale.ROOT));
             ps.executeUpdate();
         }
+    }
+
+    // ---- drafts -----------------------------------------------------------------------------
+
+    /**
+     * Saves a draft with its attachments in one transaction.
+     *
+     * @param id the draft to overwrite, or null for a new one
+     * @return the draft's id
+     */
+    public synchronized long saveDraft(Long id, String accountEmail, Draft d) throws SQLException {
+        boolean autoCommit = conn.getAutoCommit();
+        conn.setAutoCommit(false);
+        try {
+            long draftId;
+            if (id == null) {
+                try (PreparedStatement ps = conn.prepareStatement("""
+                        INSERT INTO draft (account_email, to_addrs, cc_addrs, subject, body, in_reply_to, refs)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)""", Statement.RETURN_GENERATED_KEYS)) {
+                    ps.setString(1, accountEmail);
+                    fillDraft(ps, 2, d);
+                    ps.executeUpdate();
+                    try (ResultSet keys = ps.getGeneratedKeys()) {
+                        keys.next();
+                        draftId = keys.getLong(1);
+                    }
+                }
+            } else {
+                draftId = id;
+                try (PreparedStatement ps = conn.prepareStatement("""
+                        UPDATE draft SET to_addrs = ?, cc_addrs = ?, subject = ?, body = ?, in_reply_to = ?,
+                            refs = ?, updated_at = CURRENT_TIMESTAMP
+                        WHERE id = ?""")) {
+                    fillDraft(ps, 1, d);
+                    ps.setLong(7, draftId);
+                    ps.executeUpdate();
+                }
+                try (PreparedStatement ps = conn.prepareStatement("DELETE FROM draft_attachment WHERE draft_id = ?")) {
+                    ps.setLong(1, draftId);
+                    ps.executeUpdate();
+                }
+            }
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "INSERT INTO draft_attachment (draft_id, pos, file_name, mime_type, data) VALUES (?, ?, ?, ?, ?)")) {
+                int pos = 0;
+                for (ParsedMessage.Attachment a : d.attachments()) {
+                    ps.setLong(1, draftId);
+                    ps.setInt(2, pos++);
+                    ps.setString(3, a.fileName());
+                    ps.setString(4, a.mimeType());
+                    ps.setBytes(5, a.data());
+                    ps.addBatch();
+                }
+                ps.executeBatch();
+            }
+            conn.commit();
+            return draftId;
+        } catch (SQLException e) {
+            conn.rollback();
+            throw e;
+        } finally {
+            conn.setAutoCommit(autoCommit);
+        }
+    }
+
+    private static void fillDraft(PreparedStatement ps, int first, Draft d) throws SQLException {
+        ps.setString(first, d.to());
+        ps.setString(first + 1, d.cc());
+        ps.setString(first + 2, d.subject());
+        ps.setString(first + 3, d.body());
+        ps.setString(first + 4, d.inReplyTo());
+        ps.setString(first + 5, d.references());
+    }
+
+    /** The draft, or null when it no longer exists. */
+    public synchronized Draft loadDraft(long id) throws SQLException {
+        Draft base;
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT to_addrs, cc_addrs, subject, body, in_reply_to, refs FROM draft WHERE id = ?")) {
+            ps.setLong(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return null;
+                }
+                base = new Draft(nz(rs.getString(1)), nz(rs.getString(2)), nz(rs.getString(3)), nz(rs.getString(4)),
+                        List.of(), rs.getString(5), rs.getString(6));
+            }
+        }
+        List<ParsedMessage.Attachment> attachments = new ArrayList<>();
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT file_name, mime_type, data FROM draft_attachment WHERE draft_id = ? ORDER BY pos")) {
+            ps.setLong(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    attachments.add(new ParsedMessage.Attachment(rs.getString(1), rs.getString(2), rs.getBytes(3)));
+                }
+            }
+        }
+        return new Draft(base.to(), base.cc(), base.subject(), base.body(), List.copyOf(attachments),
+                base.inReplyTo(), base.references());
+    }
+
+    /** Newest first, for the Drafts list. */
+    public synchronized List<DraftSummary> listDrafts(String accountEmail) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("""
+                SELECT id, to_addrs, subject, updated_at FROM draft
+                WHERE account_email = ? ORDER BY updated_at DESC, id DESC""")) {
+            ps.setString(1, accountEmail);
+            try (ResultSet rs = ps.executeQuery()) {
+                List<DraftSummary> out = new ArrayList<>();
+                while (rs.next()) {
+                    out.add(new DraftSummary(rs.getLong(1), nz(rs.getString(2)), nz(rs.getString(3)),
+                            rs.getObject(4, OffsetDateTime.class)));
+                }
+                return out;
+            }
+        }
+    }
+
+    public synchronized void deleteDraft(long id) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("DELETE FROM draft WHERE id = ?")) {
+            ps.setLong(1, id);
+            ps.executeUpdate();
+        }
+    }
+
+    /** Message-ID of the copy in the server's Drafts folder, or null. */
+    public synchronized String draftServerId(long id) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("SELECT server_message_id FROM draft WHERE id = ?")) {
+            ps.setLong(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getString(1) : null;
+            }
+        }
+    }
+
+    public synchronized void setDraftServerId(long id, String messageId) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("UPDATE draft SET server_message_id = ? WHERE id = ?")) {
+            ps.setString(1, messageId);
+            ps.setLong(2, id);
+            ps.executeUpdate();
+        }
+    }
+
+    /** A local draft that already belongs to this server copy (opened before), or null. */
+    public synchronized Long findDraftByServerId(String accountEmail, String messageId) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT id FROM draft WHERE account_email = ? AND server_message_id = ?")) {
+            ps.setString(1, accountEmail);
+            ps.setString(2, messageId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getLong(1) : null;
+            }
+        }
+    }
+
+    public synchronized int draftCount(String accountEmail) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("SELECT COUNT(*) FROM draft WHERE account_email = ?")) {
+            ps.setString(1, accountEmail);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getInt(1);
+            }
+        }
+    }
+
+    private static String nz(String s) {
+        return s == null ? "" : s;
     }
 
     // ---- outbox: messages that couldn't be sent yet ---------------------------------------

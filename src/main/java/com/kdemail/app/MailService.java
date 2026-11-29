@@ -4,10 +4,12 @@ import com.kdemail.mail.Draft;
 import com.kdemail.mail.MailException;
 import com.kdemail.mail.MailSource;
 import com.kdemail.mail.MailTransport;
+import com.kdemail.mail.MessageBuilder;
 import com.kdemail.mail.MessageParts;
 import com.kdemail.mail.ParsedMessage;
 import com.kdemail.mail.SendException;
 import com.kdemail.store.CachedMessage;
+import com.kdemail.store.DraftSummary;
 import com.kdemail.store.FolderState;
 import com.kdemail.store.MailRepository;
 import com.kdemail.store.MessageCache;
@@ -43,6 +45,8 @@ public final class MailService implements AutoCloseable {
     private final ExecutorService mailThread = daemonThread("mail");
     private final ExecutorService sendThread = daemonThread("send");
     private boolean connected;
+    private boolean draftsFolderKnown;
+    private String draftsFolderName;
 
     private static final System.Logger LOG = System.getLogger(MailService.class.getName());
 
@@ -190,6 +194,117 @@ public final class MailService implements AutoCloseable {
 
     public CompletableFuture<Integer> outboxCount() {
         return run(() -> repository.outboxCount(accountEmail));
+    }
+
+    // ---- drafts ------------------------------------------------------------------------
+
+    /**
+     * Saves a draft locally (instant, survives a crash) and, when {@code toServer}, also as a
+     * copy in the server's Drafts folder so other devices see it. The server part is
+     * best effort: offline, the local draft is kept and the copy follows on the next save.
+     *
+     * @param id the draft being edited, or null for a new one
+     * @return the draft's id
+     */
+    public CompletableFuture<Long> saveDraft(Long id, Draft draft, boolean toServer) {
+        return run(() -> {
+            long saved = repository.saveDraft(id, accountEmail, draft);
+            if (toServer) {
+                mirrorDraft(saved, draft);
+            }
+            return saved;
+        });
+    }
+
+    private void mirrorDraft(long id, Draft draft) {
+        try {
+            MessageBuilder.Built built = composer.buildDraft(draft);
+            if (built == null) {
+                return;
+            }
+            ensureConnected();
+            source.replaceDraft(built.raw(), repository.draftServerId(id));
+            repository.setDraftServerId(id, built.messageId());
+        } catch (MailException | java.sql.SQLException e) {
+            if (e instanceof MailException) {
+                connected = false;
+            }
+            LOG.log(System.Logger.Level.WARNING, "Draft kept locally only: {0}", e.getMessage());
+        }
+    }
+
+    /** Deletes a draft here and its copy on the server (after sending or discarding). */
+    public CompletableFuture<Void> deleteDraft(long id) {
+        return run(() -> {
+            String serverId = repository.draftServerId(id);
+            repository.deleteDraft(id);
+            if (serverId != null) {
+                try {
+                    ensureConnected();
+                    source.deleteDraft(serverId);
+                } catch (MailException e) {
+                    connected = false;
+                    LOG.log(System.Logger.Level.WARNING, "Couldn't remove the server copy of a draft: {0}",
+                            e.getMessage());
+                }
+            }
+            return null;
+        });
+    }
+
+    public CompletableFuture<Draft> loadDraft(long id) {
+        return run(() -> repository.loadDraft(id));
+    }
+
+    public CompletableFuture<List<DraftSummary>> drafts() {
+        return run(() -> repository.listDrafts(accountEmail));
+    }
+
+    public CompletableFuture<Integer> draftCount() {
+        return run(() -> repository.draftCount(accountEmail));
+    }
+
+    /**
+     * The server's Drafts folder (looked up once), or null. Only asks the server when
+     * already connected, so opening a folder offline never waits on a timeout.
+     */
+    public CompletableFuture<String> draftsFolder() {
+        return run(() -> {
+            if (!draftsFolderKnown && connected) {
+                try {
+                    draftsFolderName = source.draftsFolder();
+                    draftsFolderKnown = true;
+                } catch (MailException e) {
+                    connected = false;
+                    return null; // try again next time
+                }
+            }
+            return draftsFolderName;
+        });
+    }
+
+    /**
+     * Opens a draft from the server's Drafts folder (e.g. started on your phone) for editing:
+     * it becomes a local draft linked to that server copy, so saving or sending replaces it.
+     */
+    public CompletableFuture<Long> openServerDraft(ParsedMessage m) {
+        return run(() -> {
+            String serverId = m.envelope().messageId();
+            Long existing = serverId == null ? null : repository.findDraftByServerId(accountEmail, serverId);
+            Draft d = new Draft(
+                    String.join(", ", m.envelope().to()),
+                    String.join(", ", m.envelope().cc()),
+                    m.envelope().subject() == null ? "" : m.envelope().subject(),
+                    Replies.plainText(m),
+                    m.attachments(),
+                    null,
+                    m.envelope().references());
+            long id = repository.saveDraft(existing, accountEmail, d);
+            if (serverId != null) {
+                repository.setDraftServerId(id, serverId);
+            }
+            return id;
+        });
     }
 
     /** Copy in the Sent folder. The mail already went out, so a failure here is only logged. */

@@ -454,3 +454,18 @@
     -fx-font-size: 12px;
     -fx-text-fill: -kd-warn;
 }
+
+.drafts-button {
+    -fx-background-color: transparent;
+    -fx-background-radius: 6;
+    -fx-border-width: 0;
+    -fx-padding: 5 10;
+    -fx-text-fill: -kd-text-2;
+    -fx-alignment: center-left;
+    -fx-cursor: hand;
+}
+
+.drafts-button:hover {
+    -fx-background-color: -kd-hover;
+    -fx-text-fill: -kd-text;
+}
