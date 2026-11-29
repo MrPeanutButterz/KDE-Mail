@@ -5,15 +5,19 @@ import com.kdemail.app.HtmlSanitizer;
 import com.kdemail.app.MailService;
 import com.kdemail.mail.AuthResults;
 import com.kdemail.mail.ParsedMessage;
+import com.kdemail.mail.ThreadMessage;
 import com.kdemail.store.CachedMessage;
 import com.kdemail.store.FolderState;
 import javafx.application.HostServices;
 import javafx.application.Platform;
+import javafx.beans.binding.Bindings;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.Label;
+import javafx.scene.control.OverrunStyle;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Tooltip;
 import javafx.scene.shape.SVGPath;
 import javafx.scene.layout.FlowPane;
@@ -31,11 +35,15 @@ import javafx.stage.Window;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.CompletionException;
+import java.util.function.Consumer;
 
 /**
  * The reading pane: headers, sender verification, attachments, the remote-images banner
@@ -97,6 +105,19 @@ final class ReaderPane {
     private String currentPage = "";
     private boolean dark;
     private boolean remoteImagesShown;
+    private final VBox detail;
+    private final VBox threadBox = new VBox(8);
+    private final ScrollPane threadScroll = new ScrollPane(threadBox);
+    private final java.util.Map<String, Label> snippets = new java.util.HashMap<>();
+    private Consumer<ThreadMessage> threadOpener = message -> { };
+    private long openFolderId = -1;
+    private int threadGeneration;
+
+    private static final String[] AVATAR_COLORS = {
+            "#5e6ad2", "#2f6f9f", "#0f7b6c", "#a15c9a", "#b85c38", "#3d6b4f"
+    };
+    private static final DateTimeFormatter CARD_DATE = DateTimeFormatter.ofPattern("EEE d MMM HH:mm");
+    private static final DateTimeFormatter CARD_DATE_YEAR = DateTimeFormatter.ofPattern("d MMM yyyy HH:mm");
 
     ReaderPane(MailService service, HostServices host, Overlay overlay) {
         this.overlay = overlay;
@@ -134,6 +155,25 @@ final class ReaderPane {
 
         web.getStyleClass().add("reader-web");
         VBox.setVgrow(web, Priority.ALWAYS);
+        detail = new VBox(4, from, to, auth, attachments, imagesBanner, web);
+        VBox.setVgrow(detail, Priority.ALWAYS);
+        threadBox.getStyleClass().add("thread");
+        threadScroll.setContent(threadBox);
+        threadScroll.setFitToWidth(true);
+        threadScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        threadScroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
+        threadScroll.setFocusTraversable(false);
+        threadScroll.getStyleClass().add("thread-scroll");
+        threadScroll.setVisible(false);
+        threadScroll.setManaged(false);
+        // The open message stays outside this pane. A WebView inside a ScrollPane eats the
+        // mouse wheel, so the bar would move and the wheel would not.
+        threadScroll.setMaxHeight(280);
+        threadScroll.prefHeightProperty().bind(Bindings.createDoubleBinding(() -> {
+            double height = threadBox.getHeight();
+            return height <= 0 ? 0 : Math.min(280, height);
+        }, threadBox.heightProperty()));
+        VBox.setVgrow(threadScroll, Priority.NEVER);
         editDraftButton.getStyleClass().add("accent");
         setDraftMode(false);
         HBox.setHgrow(actionsSpacer, Priority.ALWAYS);
@@ -149,7 +189,7 @@ final class ReaderPane {
         // Icon buttons take the text buttons' border box; the glyph matches the label height.
         replyButton.heightProperty().addListener((obs, old, height) -> Platform.runLater(this::matchIconButtons));
         replyButton.fontProperty().addListener((obs, old, font) -> Platform.runLater(this::matchIconButtons));
-        content = new VBox(actions, subject, from, to, auth, attachments, imagesBanner, web);
+        content = new VBox(actions, subject, detail);
         content.getStyleClass().add("reader");
         empty.getStyleClass().add("reader-empty");
         root = new StackPane(empty, content);
@@ -159,6 +199,11 @@ final class ReaderPane {
 
     Node node() {
         return root;
+    }
+
+    /** Opens another message of the same conversation. */
+    void setThreadOpener(Consumer<ThreadMessage> opener) {
+        threadOpener = opener;
     }
 
     /** Returns to the message list. */
@@ -222,6 +267,8 @@ final class ReaderPane {
     void clear() {
         current = null;
         parsed = null;
+        threadGeneration++;
+        useSingleLayout();
         content.setVisible(false);
         empty.setVisible(true);
         load("");
@@ -230,6 +277,9 @@ final class ReaderPane {
     void show(FolderState folder, CachedMessage m) {
         current = m;
         parsed = null;
+        openFolderId = folder.id();
+        threadGeneration++;
+        useSingleLayout();
         empty.setVisible(false);
         content.setVisible(true);
 
@@ -261,7 +311,178 @@ final class ReaderPane {
                     setAuth(parsed.auth());
                     showAttachments(parsed);
                     render(loaded.trusted());
+                    loadConversation(folder, m);
                 }));
+    }
+
+    private void loadConversation(FolderState folder, CachedMessage m) {
+        if (parsed == null) {
+            return;
+        }
+        int generation = threadGeneration;
+        service.conversation(folder.id(), m.uid(), parsed.envelope().messageId(), parsed.envelope().references())
+                .whenComplete((messages, err) -> Platform.runLater(() -> {
+                    if (generation != threadGeneration || current != m || err != null
+                            || messages == null || messages.size() < 2) {
+                        return;
+                    }
+                    showThread(messages);
+                }));
+    }
+
+    /** One card per message. The opened message is shown underneath, in its own scroller. */
+    private void showThread(List<ThreadMessage> messages) {
+        threadBox.getChildren().clear();
+        snippets.clear();
+        boolean opened = false;
+        for (ThreadMessage message : messages) {
+            boolean open = current != null && message.folderId() == openFolderId && message.uid() == current.uid();
+            threadBox.getChildren().add(card(message, open));
+            opened = opened || open;
+        }
+        if (!opened) {
+            useSingleLayout();
+            return;
+        }
+        if (detail.getParent() != content) {
+            content.getChildren().add(detail);
+        }
+        if (!content.getChildren().contains(threadScroll)) {
+            content.getChildren().add(content.getChildren().indexOf(detail), threadScroll);
+        }
+        threadScroll.setVisible(true);
+        threadScroll.setManaged(true);
+        fitWeb();
+        loadSnippets(messages);
+    }
+
+    private void useSingleLayout() {
+        threadScroll.setVisible(false);
+        threadScroll.setManaged(false);
+        if (detail.getParent() != content) {
+            content.getChildren().add(detail);
+        }
+        fitWeb();
+    }
+
+    /** The message body keeps its own scrollbar, so the mouse wheel reaches it. */
+    private void fitWeb() {
+        VBox.setVgrow(web, Priority.ALWAYS);
+        web.setPrefHeight(Region.USE_COMPUTED_SIZE);
+        web.setMaxHeight(Double.MAX_VALUE);
+    }
+
+    private VBox card(ThreadMessage message, boolean open) {
+        boolean mine = service.accountEmail() != null
+                && service.accountEmail().equalsIgnoreCase(Addresses.email(message.from()));
+        String name = mine ? "Me" : MessageCell.displayName(message.from());
+        Label letters = new Label(mine ? "Me" : initials(name));
+        letters.getStyleClass().add("avatar-text");
+        StackPane avatar = new StackPane(letters);
+        avatar.getStyleClass().add("avatar");
+        avatar.setStyle("-fx-background-color: " + (mine ? "#5e6ad2" : avatarColor(message.from())) + ";");
+
+        Label who = new Label(name);
+        who.getStyleClass().add("thread-name");
+        Label preview = new Label(open ? preview(parsed) : "");
+        preview.getStyleClass().add("thread-snippet");
+        preview.setTextOverrun(OverrunStyle.ELLIPSIS);
+        preview.setMinWidth(0);
+        preview.maxWidthProperty().bind(threadScroll.widthProperty().subtract(180));
+        snippets.put(message.folderId() + ":" + message.uid(), preview);
+        VBox text = new VBox(2, who, preview);
+        HBox.setHgrow(text, Priority.ALWAYS);
+
+        Label when = new Label(cardDate(message.sentAt()));
+        when.getStyleClass().add("thread-date");
+        when.setMinWidth(Region.USE_PREF_SIZE);
+
+        HBox header = new HBox(12, avatar, text, when);
+        header.setAlignment(Pos.CENTER_LEFT);
+        if (!open) {
+            header.getStyleClass().add("thread-hit");
+            header.setOnMouseClicked(e -> threadOpener.accept(message));
+        }
+        VBox card = new VBox(8, header);
+        card.getStyleClass().add("thread-card");
+        if (open) {
+            card.getStyleClass().add("open");
+        }
+        return card;
+    }
+
+    private void loadSnippets(List<ThreadMessage> messages) {
+        int generation = threadGeneration;
+        int loaded = 0;
+        for (ThreadMessage message : messages) {
+            if (message.folderId() == openFolderId && current != null && message.uid() == current.uid()) {
+                continue;
+            }
+            if (loaded++ >= 12) {
+                return;
+            }
+            FolderState folder = new FolderState(message.folderId(), message.folderName(), message.uidValidity(), 0, 0);
+            String key = message.folderId() + ":" + message.uid();
+            service.content(folder, message.uid()).whenComplete((parsedMessage, err) -> Platform.runLater(() -> {
+                if (generation != threadGeneration || err != null) {
+                    return;
+                }
+                Label preview = snippets.get(key);
+                if (preview != null) {
+                    preview.setText(preview(parsedMessage));
+                }
+            }));
+        }
+    }
+
+    private static String preview(ParsedMessage message) {
+        if (message == null) {
+            return "";
+        }
+        String text = message.text();
+        if (text == null || text.isBlank()) {
+            text = message.html() == null ? "" : message.html().replaceAll("<[^>]+>", " ").replace("&nbsp;", " ");
+        }
+        for (String line : text.split("\\R")) {
+            String stripped = line.strip();
+            if (stripped.isEmpty() || stripped.startsWith(">") || stripped.startsWith("--")) {
+                continue;
+            }
+            return stripped.length() > 160 ? stripped.substring(0, 160) + "…" : stripped;
+        }
+        return "";
+    }
+
+    private static String initials(String name) {
+        if (name == null || name.isBlank()) {
+            return "?";
+        }
+        String[] parts = name.split("\\s+");
+        if (parts.length == 1) {
+            String word = parts[0].replaceAll("[^\\p{L}\\p{N}]", "");
+            if (word.length() >= 2) {
+                return word.substring(0, 2).toUpperCase(Locale.ROOT);
+            }
+            return word.isEmpty() ? "?" : word.toUpperCase(Locale.ROOT);
+        }
+        return ("" + parts[0].charAt(0) + parts[1].charAt(0)).toUpperCase(Locale.ROOT);
+    }
+
+    private static String avatarColor(String from) {
+        String key = Addresses.email(from);
+        if (key == null) {
+            key = from == null ? "" : from;
+        }
+        return AVATAR_COLORS[Math.floorMod(key.hashCode(), AVATAR_COLORS.length)];
+    }
+
+    private static String cardDate(java.time.OffsetDateTime sent) {
+        if (sent == null) {
+            return "";
+        }
+        ZonedDateTime time = sent.atZoneSameInstant(ZoneId.systemDefault());
+        DateTimeFormatter format = time.getYear() == LocalDate.now().getYear() ? CARD_DATE : CARD_DATE_YEAR;
+        return format.format(time);
     }
 
     private record Loaded(ParsedMessage message, Boolean trusted) {

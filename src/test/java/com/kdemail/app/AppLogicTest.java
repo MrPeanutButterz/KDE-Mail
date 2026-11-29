@@ -114,7 +114,7 @@ class AppLogicTest {
         @Override
         public FolderSnapshot fetchNewHeaders(String folder, long knownUidValidity, long lastUid) {
             MessageHeader h = new MessageHeader(1, "<1@x>", "Hi", "a@example.com", "me@example.com",
-                    OffsetDateTime.now(), 10, false, false, false, false);
+                    OffsetDateTime.now(), 10, false, false, false, false, null);
             return new FolderSnapshot(1, false, lastUid >= 1 ? List.of() : List.of(h), 1);
         }
 

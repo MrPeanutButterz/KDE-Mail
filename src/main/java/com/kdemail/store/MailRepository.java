@@ -1,10 +1,12 @@
 package com.kdemail.store;
 
 import com.kdemail.config.Mailbox;
+import com.kdemail.mail.Conversation;
 import com.kdemail.mail.Draft;
 import com.kdemail.mail.MailSource;
 import com.kdemail.mail.MessageHeader;
 import com.kdemail.mail.ParsedMessage;
+import com.kdemail.mail.ThreadMessage;
 
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -16,6 +18,8 @@ import java.sql.Statement;
 import java.sql.Types;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 
 /**
@@ -71,9 +75,13 @@ public final class MailRepository implements AutoCloseable {
                         flagged         BOOLEAN NOT NULL DEFAULT FALSE,
                         answered        BOOLEAN NOT NULL DEFAULT FALSE,
                         has_attachments BOOLEAN NOT NULL DEFAULT FALSE,
+                        in_reply_to     VARCHAR(1000),
                         CONSTRAINT uq_message UNIQUE (folder_id, uid)
                     )""");
+            ensureInReplyTo();
             st.execute("CREATE INDEX IF NOT EXISTS idx_message_folder_date ON message(folder_id, sent_at)");
+            st.execute("CREATE INDEX IF NOT EXISTS idx_message_id ON message(message_id)");
+            st.execute("CREATE INDEX IF NOT EXISTS idx_message_reply ON message(in_reply_to)");
             st.execute("""
                     CREATE TABLE IF NOT EXISTS trusted_sender (
                         account_email VARCHAR(320) NOT NULL,
@@ -185,9 +193,9 @@ public final class MailRepository implements AutoCloseable {
             if (!messages.isEmpty()) {
                 try (PreparedStatement ps = conn.prepareStatement("""
                         MERGE INTO message (folder_id, uid, message_id, subject, from_addr, to_addrs,
-                                            sent_at, size_bytes, seen, flagged, answered, has_attachments)
+                                            sent_at, size_bytes, seen, flagged, answered, has_attachments, in_reply_to)
                         KEY (folder_id, uid)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""")) {
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""")) {
                     for (MessageHeader m : messages) {
                         ps.setLong(1, folderId);
                         ps.setLong(2, m.uid());
@@ -205,6 +213,7 @@ public final class MailRepository implements AutoCloseable {
                         ps.setBoolean(10, m.flagged());
                         ps.setBoolean(11, m.answered());
                         ps.setBoolean(12, m.hasAttachments());
+                        ps.setString(13, m.inReplyTo());
                         ps.addBatch();
                     }
                     ps.executeBatch();
@@ -252,6 +261,132 @@ public final class MailRepository implements AutoCloseable {
                             rs.getBoolean("has_attachments")));
                 }
                 return out;
+            }
+        }
+    }
+
+    /** One cached message, or null. */
+    public synchronized CachedMessage message(long folderId, long uid) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("""
+                SELECT uid, subject, from_addr, to_addrs, sent_at, seen, flagged, has_attachments
+                FROM message WHERE folder_id = ? AND uid = ?""")) {
+            ps.setLong(1, folderId);
+            ps.setLong(2, uid);
+            try (ResultSet rs = ps.executeQuery()) {
+                List<CachedMessage> rows = cachedMessages(rs);
+                return rows.isEmpty() ? null : rows.get(0);
+            }
+        }
+    }
+
+    /** Fills In-Reply-To once the message body has been read, when sync did not store it. */
+    public synchronized void rememberReply(long folderId, long uid, String inReplyTo) throws SQLException {
+        if (inReplyTo == null || inReplyTo.isBlank()) {
+            return;
+        }
+        try (PreparedStatement ps = conn.prepareStatement("""
+                UPDATE message SET in_reply_to = ? WHERE folder_id = ? AND uid = ? AND in_reply_to IS NULL""")) {
+            ps.setString(1, inReplyTo);
+            ps.setLong(2, folderId);
+            ps.setLong(3, uid);
+            ps.executeUpdate();
+        }
+    }
+
+    /**
+     * The conversation around one message: the message itself, what it replies to, and
+     * replies to those, in every folder of this mailbox. Newest first.
+     */
+    public synchronized List<ThreadMessage> conversation(String accountEmail, long folderId, long uid,
+                                                         String messageId, String references) throws SQLException {
+        LinkedHashSet<String> seeds = new LinkedHashSet<>();
+        if (messageId != null) {
+            seeds.add(messageId);
+        }
+        if (references != null) {
+            seeds.add(references);
+        }
+        ThreadMessage self = threadMessage(folderId, uid);
+        if (self != null) {
+            if (self.messageId() != null) {
+                seeds.add(self.messageId());
+            }
+            if (self.inReplyTo() != null) {
+                seeds.add(self.inReplyTo());
+            }
+        }
+        return Conversation.collect(seeds, ids -> {
+            try {
+                return findRelated(accountEmail, ids);
+            } catch (SQLException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+    }
+
+    private ThreadMessage threadMessage(long folderId, long uid) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(THREAD_SELECT + " WHERE m.folder_id = ? AND m.uid = ?")) {
+            ps.setLong(1, folderId);
+            ps.setLong(2, uid);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? threadRow(rs) : null;
+            }
+        }
+    }
+
+    private List<ThreadMessage> findRelated(String accountEmail, Collection<String> ids) throws SQLException {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        List<String> wanted = ids.stream().limit(80).toList();
+        String marks = String.join(",", java.util.Collections.nCopies(wanted.size(), "?"));
+        String sql = THREAD_SELECT + " WHERE f.account_email = ? AND (LOWER(m.message_id) IN ("
+                + marks + ") OR LOWER(m.in_reply_to) IN (" + marks + "))";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            int i = 1;
+            ps.setString(i++, accountEmail);
+            for (String id : wanted) {
+                ps.setString(i++, id);
+            }
+            for (String id : wanted) {
+                ps.setString(i++, id);
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                List<ThreadMessage> out = new ArrayList<>();
+                while (rs.next()) {
+                    out.add(threadRow(rs));
+                }
+                return out;
+            }
+        }
+    }
+
+    private static final String THREAD_SELECT = """
+            SELECT f.id AS folder_id, f.full_name, f.uid_validity, m.uid, m.message_id, m.in_reply_to,
+                   m.from_addr, m.subject, m.sent_at
+            FROM message m JOIN folder f ON f.id = m.folder_id""";
+
+    private static ThreadMessage threadRow(ResultSet rs) throws SQLException {
+        return new ThreadMessage(
+                rs.getLong("folder_id"),
+                rs.getString("full_name"),
+                rs.getLong("uid_validity"),
+                rs.getLong("uid"),
+                rs.getString("message_id"),
+                rs.getString("in_reply_to"),
+                rs.getString("from_addr"),
+                rs.getString("subject"),
+                rs.getObject("sent_at", OffsetDateTime.class));
+    }
+
+    /** Adds {@code in_reply_to} on a database created before conversations were stored. */
+    private void ensureInReplyTo() throws SQLException {
+        try (Statement probe = conn.createStatement();
+             ResultSet rs = probe.executeQuery("SELECT in_reply_to FROM message WHERE 1 = 0")) {
+            rs.next();
+        } catch (SQLException missing) {
+            try (Statement alter = conn.createStatement()) {
+                alter.execute("ALTER TABLE message ADD COLUMN in_reply_to VARCHAR(1000)");
             }
         }
     }
@@ -446,9 +581,9 @@ public final class MailRepository implements AutoCloseable {
     public synchronized void addOlderMessages(long folderId, List<MessageHeader> messages) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement("""
                 MERGE INTO message (folder_id, uid, message_id, subject, from_addr, to_addrs,
-                                    sent_at, size_bytes, seen, flagged, answered, has_attachments)
+                                    sent_at, size_bytes, seen, flagged, answered, has_attachments, in_reply_to)
                 KEY (folder_id, uid)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""")) {
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""")) {
             for (MessageHeader m : messages) {
                 ps.setLong(1, folderId);
                 ps.setLong(2, m.uid());
@@ -466,6 +601,7 @@ public final class MailRepository implements AutoCloseable {
                 ps.setBoolean(10, m.flagged());
                 ps.setBoolean(11, m.answered());
                 ps.setBoolean(12, m.hasAttachments());
+                ps.setString(13, m.inReplyTo());
                 ps.addBatch();
             }
             ps.executeBatch();

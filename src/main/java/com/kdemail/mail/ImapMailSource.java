@@ -95,6 +95,7 @@ public final class ImapMailSource implements MailSource {
             fp.add(FetchProfile.Item.FLAGS);
             fp.add(FetchProfile.Item.CONTENT_INFO);
             fp.add(UIDFolder.FetchProfileItem.UID);
+            fp.add("In-Reply-To");
             folder.fetch(messages, fp);
 
             List<MessageHeader> headers = new ArrayList<>(messages.length);
@@ -413,6 +414,7 @@ public final class ImapMailSource implements MailSource {
             fp.add(FetchProfile.Item.FLAGS);
             fp.add(FetchProfile.Item.CONTENT_INFO);
             fp.add(UIDFolder.FetchProfileItem.UID);
+            fp.add("In-Reply-To");
             folder.fetch(messages, fp);
             List<MessageHeader> headers = new ArrayList<>(messages.length);
             for (Message m : messages) {
@@ -469,7 +471,13 @@ public final class ImapMailSource implements MailSource {
                 m.isSet(Flags.Flag.SEEN),
                 m.isSet(Flags.Flag.FLAGGED),
                 m.isSet(Flags.Flag.ANSWERED),
-                m.isMimeType("multipart/mixed"));
+                m.isMimeType("multipart/mixed"),
+                Conversation.normalize(header(m, "In-Reply-To")));
+    }
+
+    private static String header(Message m, String name) throws MessagingException {
+        String[] values = m.getHeader(name);
+        return values == null || values.length == 0 ? null : values[0];
     }
 
     private static String join(Address[] addresses) {

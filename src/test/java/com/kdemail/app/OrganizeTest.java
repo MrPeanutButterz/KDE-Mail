@@ -136,7 +136,7 @@ class OrganizeTest {
     private static MessageHeader header(long uid, String subject, boolean seen, boolean flagged) {
         return new MessageHeader(uid, "<" + uid + "@x>", subject, "shop@example.nl", ME,
                 OffsetDateTime.of(2026, 11, (int) Math.min(28, uid), 12, 0, 0, 0, ZoneOffset.UTC),
-                100, seen, flagged, false, false);
+                100, seen, flagged, false, false, null);
     }
 
     /** An inbox on a fake server, with Archive and Trash. */

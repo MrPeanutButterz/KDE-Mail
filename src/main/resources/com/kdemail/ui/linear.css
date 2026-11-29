@@ -208,6 +208,64 @@
     -fx-spacing: 4;
 }
 
+.thread-scroll,
+.thread-scroll > .viewport {
+    -fx-background-color: transparent;
+    -fx-background: transparent;
+}
+
+.thread {
+    -fx-padding: 8 0 0 0;
+    -fx-spacing: 8;
+}
+
+.thread-card {
+    -fx-background-color: -kd-soft-bg;
+    -fx-background-radius: 10;
+    -fx-border-color: -kd-border;
+    -fx-border-radius: 10;
+    -fx-padding: 10 12;
+}
+
+.thread-card.open {
+    -fx-background-color: -kd-card;
+    -fx-border-color: -kd-accent;
+}
+
+.thread-hit {
+    -fx-cursor: hand;
+}
+
+.thread-name {
+    -fx-font-weight: bold;
+    -fx-text-fill: -kd-text;
+}
+
+.thread-snippet {
+    -fx-font-size: 12.5px;
+    -fx-text-fill: -kd-text-2;
+}
+
+.thread-date {
+    -fx-font-size: 12px;
+    -fx-text-fill: -kd-text-3;
+}
+
+.avatar {
+    -fx-background-radius: 16;
+    -fx-min-width: 32;
+    -fx-min-height: 32;
+    -fx-max-width: 32;
+    -fx-max-height: 32;
+    -fx-alignment: center;
+}
+
+.avatar-text {
+    -fx-text-fill: white;
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+}
+
 .reader-empty {
     -fx-text-fill: -kd-text-3;
 }

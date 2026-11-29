@@ -1,5 +1,6 @@
 package com.kdemail.app;
 
+import com.kdemail.mail.Conversation;
 import com.kdemail.mail.Draft;
 import com.kdemail.mail.MailException;
 import com.kdemail.mail.MailSource;
@@ -7,6 +8,7 @@ import com.kdemail.mail.MailTransport;
 import com.kdemail.mail.MessageBuilder;
 import com.kdemail.mail.MessageParts;
 import com.kdemail.mail.ParsedMessage;
+import com.kdemail.mail.ThreadMessage;
 import com.kdemail.mail.SendException;
 import com.kdemail.store.CachedMessage;
 import com.kdemail.store.DraftSummary;
@@ -84,6 +86,20 @@ public final class MailService implements AutoCloseable {
         return run(() -> repository.latest(folderId, LIST_LIMIT));
     }
 
+    /** One cached message, or null when it is no longer in the folder. */
+    public CompletableFuture<CachedMessage> message(long folderId, long uid) {
+        return run(() -> repository.message(folderId, uid));
+    }
+
+    /**
+     * Messages that belong to the same conversation, newest first, including mail you sent.
+     * {@code messageId} and {@code references} come from the opened message.
+     */
+    public CompletableFuture<List<ThreadMessage>> conversation(long folderId, long uid,
+                                                               String messageId, String references) {
+        return run(() -> repository.conversation(accountEmail, folderId, uid, messageId, references));
+    }
+
     /** Brings the cache up to date with the server. Reconnects if the last attempt failed. */
     public CompletableFuture<SyncReport> sync() {
         return run(() -> {
@@ -132,7 +148,9 @@ public final class MailService implements AutoCloseable {
                 }
                 messageCache.write(folder, uid, raw);
             }
-            return MessageParts.parse(raw);
+            ParsedMessage parsed = MessageParts.parse(raw);
+            repository.rememberReply(folder.id(), uid, Conversation.parent(parsed.envelope().references()));
+            return parsed;
         });
     }
 

@@ -9,6 +9,7 @@ import com.kdemail.app.Settings;
 import com.kdemail.mail.Draft;
 import com.kdemail.mail.IdleWatcher;
 import com.kdemail.mail.ParsedMessage;
+import com.kdemail.mail.ThreadMessage;
 import com.kdemail.store.CachedMessage;
 import com.kdemail.store.FolderState;
 import com.kdemail.sync.SyncReport;
@@ -86,6 +87,8 @@ final class MainWindow {
     private Scene scene;
 
     private FolderState currentFolder;
+    /** Folder of the message on screen. A conversation can open mail from another folder. */
+    private FolderState readingFolder;
     private CachedMessage currentMessage;
     private long currentMessageFolderId = -1;
     private boolean syncing;
@@ -170,6 +173,7 @@ final class MainWindow {
             }
         });
         reader.setBack(this::showMessageList);
+        reader.setThreadOpener(this::openThreadMessage);
         reader.setActions(() -> reply(false), () -> reply(true), this::forward, this::editServerDraft);
         reader.setOrganizeActions(this::archive, this::trash, this::toggleRead, this::toggleStar, this::moveTo);
         build();
@@ -749,6 +753,7 @@ final class MainWindow {
         }
         currentMessage = m;
         currentMessageFolderId = folder.id();
+        readingFolder = folder;
         showReader();
         reader.show(folder, m);
         if (!m.seen()) {
@@ -765,27 +770,72 @@ final class MainWindow {
     }
 
     private void toggleRead() {
-        if (currentMessage != null && currentFolder != null) {
-            setSeen(currentFolder, currentMessage, !currentMessage.seen());
+        FolderState folder = actionFolder();
+        if (currentMessage != null && folder != null) {
+            setSeen(folder, currentMessage, !currentMessage.seen());
         }
     }
 
     private void setSeen(FolderState folder, CachedMessage m, boolean seen) {
-        updateRow(m.uid(), new CachedMessage(m.uid(), m.subject(), m.from(), m.to(), m.sentAt(), seen,
+        remember(folder, new CachedMessage(m.uid(), m.subject(), m.from(), m.to(), m.sentAt(), seen,
                 m.flagged(), m.hasAttachments()));
         service.setSeen(folder, m.uid(), seen).thenRun(() -> Platform.runLater(this::refreshFolderCounts));
     }
 
     private void toggleStar() {
         CachedMessage m = currentMessage;
-        FolderState folder = currentFolder;
+        FolderState folder = actionFolder();
         if (m == null || folder == null) {
             return;
         }
         boolean flagged = !m.flagged();
-        updateRow(m.uid(), new CachedMessage(m.uid(), m.subject(), m.from(), m.to(), m.sentAt(), m.seen(),
+        remember(folder, new CachedMessage(m.uid(), m.subject(), m.from(), m.to(), m.sentAt(), m.seen(),
                 flagged, m.hasAttachments()));
         service.setFlagged(folder, m.uid(), flagged);
+    }
+
+    /** The folder of the message on screen, which may be Sent while the list shows Inbox. */
+    private FolderState actionFolder() {
+        return reading && readingFolder != null ? readingFolder : currentFolder;
+    }
+
+    /** Keeps the open message in step. The list only changes when that message is in it. */
+    private void remember(FolderState folder, CachedMessage updated) {
+        if (currentFolder != null && folder.id() == currentFolder.id()) {
+            updateRow(updated.uid(), updated);
+            return;
+        }
+        currentMessage = updated;
+        currentMessageFolderId = folder.id();
+        reader.updateState(updated.seen(), updated.flagged());
+    }
+
+    /** Another message of the open conversation, possibly from a different folder. */
+    private void openThreadMessage(ThreadMessage t) {
+        if (currentMessage != null && currentMessageFolderId == t.folderId() && currentMessage.uid() == t.uid()) {
+            return;
+        }
+        if (!closeCompose()) {
+            return;
+        }
+        service.message(t.folderId(), t.uid()).thenAccept(m -> Platform.runLater(() -> {
+            if (m == null || !reading) {
+                return;
+            }
+            if (currentFolder != null && currentFolder.id() == t.folderId()) {
+                openMessage(m);
+                return;
+            }
+            FolderState folder = new FolderState(t.folderId(), t.folderName(), t.uidValidity(), 0, 0);
+            readingFolder = folder;
+            currentMessage = m;
+            currentMessageFolderId = folder.id();
+            showReader();
+            reader.show(folder, m);
+            if (!m.seen()) {
+                service.setSeen(folder, m.uid(), true).thenRun(() -> Platform.runLater(this::refreshFolderCounts));
+            }
+        }));
     }
 
     /** Updates one message and rebuilds the groups, so a read change moves it to the other section. */
@@ -820,7 +870,7 @@ final class MainWindow {
     /** To Trash with Undo; in Trash itself it asks, then deletes for good. */
     private void trash() {
         MailService svc = service;
-        FolderState f = currentFolder;
+        FolderState f = actionFolder();
         CachedMessage m = currentMessage;
         if (f == null || m == null) {
             return;
@@ -838,7 +888,7 @@ final class MainWindow {
     }
 
     private void moveTo() {
-        FolderState from = currentFolder;
+        FolderState from = actionFolder();
         if (from == null || currentMessage == null || scene == null) {
             return;
         }
@@ -855,7 +905,7 @@ final class MainWindow {
      */
     private void organize(String done, java.util.function.BiFunction<FolderState, Long,
             java.util.concurrent.CompletableFuture<?>> action) {
-        FolderState f = currentFolder;
+        FolderState f = actionFolder();
         CachedMessage m = currentMessage;
         if (f == null || m == null) {
             return;

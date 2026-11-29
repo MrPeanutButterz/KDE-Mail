@@ -111,7 +111,7 @@ class SyncServiceTest {
     private static MessageHeader msg(long uid, int hour) {
         return new MessageHeader(uid, "<" + uid + "@example.com>", "Subject " + uid, "a@example.com",
                 ACCOUNT, OffsetDateTime.of(2026, 11, 28, hour, 0, 0, 0, ZoneOffset.UTC),
-                100, false, false, false, false);
+                100, false, false, false, false, null);
     }
 
     /** In-memory stand-in for an IMAP server. */

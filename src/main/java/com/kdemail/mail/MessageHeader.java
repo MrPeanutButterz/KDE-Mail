@@ -14,5 +14,6 @@ public record MessageHeader(
         boolean seen,
         boolean flagged,
         boolean answered,
-        boolean hasAttachments) {
+        boolean hasAttachments,
+        String inReplyTo) {
 }
