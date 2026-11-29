@@ -52,6 +52,15 @@ public final class ImapMailSource implements MailSource {
     }
 
     @Override
+    public boolean isAlive() {
+        try {
+            return store != null && store.isConnected(); // Angus pings the server with a NOOP here
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    @Override
     public List<String> listFolders() throws MailException {
         try {
             List<String> names = new ArrayList<>();

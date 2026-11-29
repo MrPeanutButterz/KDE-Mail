@@ -11,6 +11,14 @@ public interface MailSource extends AutoCloseable {
 
     void connect() throws MailException;
 
+    /**
+     * Whether the connection still works (an IMAP NOOP). Servers drop quiet connections, so this
+     * is checked before each use instead of finding out halfway through an action.
+     */
+    default boolean isAlive() {
+        return true;
+    }
+
     /** Full names of all folders that can hold messages, e.g. {@code INBOX}, {@code Work/Clients}. */
     List<String> listFolders() throws MailException;
 
