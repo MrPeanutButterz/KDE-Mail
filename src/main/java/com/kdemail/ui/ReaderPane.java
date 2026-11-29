@@ -8,10 +8,10 @@ import com.kdemail.mail.ParsedMessage;
 import com.kdemail.mail.ThreadMessage;
 import com.kdemail.store.CachedMessage;
 import com.kdemail.store.FolderState;
+import javafx.animation.PauseTransition;
 import javafx.application.HostServices;
 import javafx.application.Platform;
-import javafx.event.Event;
-import javafx.beans.binding.Bindings;
+import javafx.concurrent.Worker;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
@@ -33,6 +33,7 @@ import javafx.scene.web.WebEngine;
 import javafx.scene.web.WebView;
 import javafx.stage.FileChooser;
 import javafx.stage.Window;
+import javafx.util.Duration;
 
 import java.io.File;
 import java.io.IOException;
@@ -128,6 +129,11 @@ final class ReaderPane {
     private Consumer<ThreadMessage> threadOpener = message -> { };
     private long openFolderId = -1;
     private int threadGeneration;
+    /** Keeps the expanded block's top in view until the reader scrolls by hand. */
+    private boolean stickToOpen;
+    private final PauseTransition fitSoon = new PauseTransition(Duration.millis(30));
+    private final PauseTransition fitLater = new PauseTransition(Duration.millis(300));
+    private final PauseTransition fitImages = new PauseTransition(Duration.millis(1000));
 
     private static final String[] AVATAR_COLORS = {
             "#5e6ad2", "#2f6f9f", "#0f7b6c", "#a15c9a", "#b85c38", "#3d6b4f"
@@ -171,8 +177,18 @@ final class ReaderPane {
 
         web.getStyleClass().add("reader-web");
         VBox.setVgrow(web, Priority.ALWAYS);
-        // The wheel scrolls the message, never the conversation around it.
-        web.addEventHandler(ScrollEvent.SCROLL, Event::consume);
+        // Over an open conversation message the wheel scrolls the list, never the page inside it.
+        web.addEventFilter(ScrollEvent.SCROLL, this::scrollListInstead);
+        threadScroll.addEventFilter(ScrollEvent.SCROLL, e -> stickToOpen = false);
+        for (PauseTransition pause : new PauseTransition[]{fitSoon, fitLater, fitImages}) {
+            pause.setOnFinished(e -> fitOpenMessage());
+        }
+        engine.getLoadWorker().stateProperty().addListener((obs, old, state) -> {
+            if (state == Worker.State.SUCCEEDED) {
+                scheduleFit();
+            }
+        });
+        web.widthProperty().addListener((obs, old, width) -> scheduleFit());
         openLetters.getStyleClass().add("avatar-text");
         openAvatar.getStyleClass().add("avatar");
         openName.getStyleClass().add("thread-name");
@@ -389,12 +405,10 @@ final class ReaderPane {
         if (!detail.getStyleClass().contains("thread-open")) {
             detail.getStyleClass().add("thread-open");
         }
-        // Tall enough to read, short enough that the next block peeks out underneath.
-        web.prefHeightProperty().bind(Bindings.createDoubleBinding(
-                () -> Math.max(260, threadScroll.getViewportBounds().getHeight() - 150),
-                threadScroll.viewportBoundsProperty()));
-        web.setMinHeight(260);
+        // The message is as tall as its contents, so the list is the only thing that scrolls.
+        VBox.setVgrow(web, Priority.NEVER);
         placeOpen();
+        scheduleFit();
         loadSnippets(thread);
     }
 
@@ -406,7 +420,101 @@ final class ReaderPane {
         }
         threadBox.getChildren().setAll(blocks);
         showOpenHead();
+        stickToOpen = true;
         scrollToOpen();
+    }
+
+    /** Measures the page and gives the WebView that height, so it has nothing to scroll. */
+    private void scheduleFit() {
+        if (thread.isEmpty()) {
+            return;
+        }
+        fitSoon.playFromStart();
+        fitLater.playFromStart();
+        fitImages.playFromStart();
+    }
+
+    private void fitOpenMessage() {
+        if (thread.isEmpty() || web.getWidth() < 40) {
+            return;
+        }
+        double contentHeight = pageHeight();
+        if (contentHeight <= 0) {
+            return;
+        }
+        // A couple of pixels spare so a rounding error cannot bring the page's own scrollbar back.
+        double height = Math.ceil(contentHeight) + 2;
+        if (Math.abs(web.getPrefHeight() - height) < 1) {
+            return;
+        }
+        web.setMinHeight(height);
+        web.setPrefHeight(height);
+        web.setMaxHeight(height);
+        if (stickToOpen) {
+            scrollToOpen();
+        }
+    }
+
+    /**
+     * Full document height, with the page's own scrolling turned off. JavaScript stays
+     * disabled for the mail; this only reads the layout the WebView already computed.
+     */
+    private double pageHeight() {
+        try {
+            Object value = engine.executeScript("""
+                    (function () {
+                      var doc = document.documentElement;
+                      var body = document.body;
+                      if (!body) return 0;
+                      doc.style.overflow = 'hidden';
+                      body.style.overflow = 'hidden';
+                      return Math.ceil(Math.max(body.scrollHeight, doc.scrollHeight, body.offsetHeight, doc.offsetHeight));
+                    })()
+                    """);
+            if (value instanceof Number number) {
+                return number.doubleValue();
+            }
+        } catch (RuntimeException ignored) {
+            // The page is not laid out yet.
+        }
+        return -1;
+    }
+
+    /** A single message fills the pane again and scrolls inside itself. */
+    private void releaseWebHeight() {
+        fitSoon.stop();
+        fitLater.stop();
+        fitImages.stop();
+        stickToOpen = false;
+        web.setMinHeight(Region.USE_COMPUTED_SIZE);
+        web.setPrefHeight(Region.USE_COMPUTED_SIZE);
+        web.setMaxHeight(Double.MAX_VALUE);
+        VBox.setVgrow(web, Priority.ALWAYS);
+        try {
+            engine.executeScript("""
+                    if (document.body) {
+                      document.documentElement.style.overflow = '';
+                      document.body.style.overflow = '';
+                    }
+                    """);
+        } catch (RuntimeException ignored) {
+            // No page loaded.
+        }
+    }
+
+    /** Wheel over the open message moves the conversation, not the page. */
+    private void scrollListInstead(ScrollEvent event) {
+        if (thread.isEmpty() || event.getDeltaY() == 0) {
+            return;
+        }
+        event.consume();
+        stickToOpen = false;
+        double range = threadBox.getBoundsInLocal().getHeight() - threadScroll.getViewportBounds().getHeight();
+        if (range <= 1) {
+            return;
+        }
+        double next = threadScroll.getVvalue() - event.getDeltaY() / range;
+        threadScroll.setVvalue(Math.max(0, Math.min(1, next)));
     }
 
     /** Brings the top of the expanded block into view. */
@@ -448,9 +556,7 @@ final class ReaderPane {
         show(openHead, false);
         show(from, true);
         show(to, true);
-        web.prefHeightProperty().unbind();
-        web.setPrefHeight(Region.USE_COMPUTED_SIZE);
-        web.setMinHeight(Region.USE_COMPUTED_SIZE);
+        releaseWebHeight();
     }
 
     /** Avatar, name, recipients and date at the top of the expanded block. */
