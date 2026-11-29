@@ -208,6 +208,11 @@
     -fx-spacing: 4;
 }
 
+.reader.threaded {
+    -fx-background-color: -kd-bg;
+    -fx-spacing: 12;
+}
+
 .thread-scroll,
 .thread-scroll > .viewport {
     -fx-background-color: transparent;
@@ -215,21 +220,29 @@
 }
 
 .thread {
-    -fx-padding: 8 0 0 0;
+    -fx-padding: 0;
+    -fx-spacing: 8;
+}
+
+.thread-open {
+    -fx-background-color: -kd-card;
+    -fx-background-radius: 12;
+    -fx-border-color: -kd-border;
+    -fx-border-radius: 12;
+    -fx-padding: 14 16 12 16;
     -fx-spacing: 8;
 }
 
 .thread-card {
-    -fx-background-color: -kd-soft-bg;
-    -fx-background-radius: 10;
+    -fx-background-color: -kd-card;
+    -fx-background-radius: 12;
     -fx-border-color: -kd-border;
-    -fx-border-radius: 10;
-    -fx-padding: 10 12;
+    -fx-border-radius: 12;
+    -fx-padding: 12 14;
 }
 
-.thread-card.open {
-    -fx-background-color: -kd-card;
-    -fx-border-color: -kd-accent;
+.thread-card:hover {
+    -fx-background-color: -kd-soft-bg;
 }
 
 .thread-hit {
@@ -239,6 +252,11 @@
 .thread-name {
     -fx-font-weight: bold;
     -fx-text-fill: -kd-text;
+}
+
+.thread-mail {
+    -fx-font-size: 12.5px;
+    -fx-text-fill: -kd-text-2;
 }
 
 .thread-snippet {

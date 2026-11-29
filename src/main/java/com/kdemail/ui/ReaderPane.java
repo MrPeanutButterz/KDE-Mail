@@ -108,6 +108,13 @@ final class ReaderPane {
     private final VBox detail;
     private final VBox threadBox = new VBox(8);
     private final ScrollPane threadScroll = new ScrollPane(threadBox);
+    private final Label openLetters = new Label();
+    private final StackPane openAvatar = new StackPane(openLetters);
+    private final Label openName = new Label();
+    private final Label openEmail = new Label();
+    private final Label openTo = new Label();
+    private final Label openDate = new Label();
+    private final HBox openHead;
     private final java.util.Map<String, Label> snippets = new java.util.HashMap<>();
     private Consumer<ThreadMessage> threadOpener = message -> { };
     private long openFolderId = -1;
@@ -155,7 +162,21 @@ final class ReaderPane {
 
         web.getStyleClass().add("reader-web");
         VBox.setVgrow(web, Priority.ALWAYS);
-        detail = new VBox(4, from, to, auth, attachments, imagesBanner, web);
+        openLetters.getStyleClass().add("avatar-text");
+        openAvatar.getStyleClass().add("avatar");
+        openName.getStyleClass().add("thread-name");
+        openEmail.getStyleClass().add("thread-mail");
+        openTo.getStyleClass().add("reader-meta");
+        openDate.getStyleClass().add("thread-date");
+        openDate.setMinWidth(Region.USE_PREF_SIZE);
+        HBox whoLine = new HBox(8, openName, openEmail);
+        whoLine.setAlignment(Pos.CENTER_LEFT);
+        VBox who = new VBox(2, whoLine, openTo);
+        HBox.setHgrow(who, Priority.ALWAYS);
+        openHead = new HBox(12, openAvatar, who, openDate);
+        openHead.setAlignment(Pos.CENTER_LEFT);
+        show(openHead, false);
+        detail = new VBox(4, openHead, from, to, auth, attachments, imagesBanner, web);
         VBox.setVgrow(detail, Priority.ALWAYS);
         threadBox.getStyleClass().add("thread");
         threadScroll.setContent(threadBox);
@@ -330,17 +351,20 @@ final class ReaderPane {
                 }));
     }
 
-    /** One card per message. The opened message is shown underneath, in its own scroller. */
+    /** The opened message stays on top. Every other message is a block underneath it. */
     private void showThread(List<ThreadMessage> messages) {
         threadBox.getChildren().clear();
         snippets.clear();
         boolean opened = false;
         for (ThreadMessage message : messages) {
             boolean open = current != null && message.folderId() == openFolderId && message.uid() == current.uid();
-            threadBox.getChildren().add(card(message, open));
-            opened = opened || open;
+            if (open) {
+                opened = true;
+                continue;
+            }
+            threadBox.getChildren().add(card(message));
         }
-        if (!opened) {
+        if (!opened || threadBox.getChildren().isEmpty()) {
             useSingleLayout();
             return;
         }
@@ -348,10 +372,17 @@ final class ReaderPane {
             content.getChildren().add(detail);
         }
         if (!content.getChildren().contains(threadScroll)) {
-            content.getChildren().add(content.getChildren().indexOf(detail), threadScroll);
+            content.getChildren().add(threadScroll);
         }
         threadScroll.setVisible(true);
         threadScroll.setManaged(true);
+        if (!content.getStyleClass().contains("threaded")) {
+            content.getStyleClass().add("threaded");
+        }
+        if (!detail.getStyleClass().contains("thread-open")) {
+            detail.getStyleClass().add("thread-open");
+        }
+        showOpenHead();
         fitWeb();
         loadSnippets(messages);
     }
@@ -362,7 +393,37 @@ final class ReaderPane {
         if (detail.getParent() != content) {
             content.getChildren().add(detail);
         }
+        content.getStyleClass().remove("threaded");
+        detail.getStyleClass().remove("thread-open");
+        show(openHead, false);
+        show(from, true);
+        show(to, true);
         fitWeb();
+    }
+
+    /** Avatar, name and date for the message that is open above the other blocks. */
+    private void showOpenHead() {
+        if (current == null) {
+            return;
+        }
+        boolean mine = service.accountEmail() != null
+                && service.accountEmail().equalsIgnoreCase(Addresses.email(current.from()));
+        String name = mine ? "Me" : MessageCell.displayName(current.from());
+        openLetters.setText(mine ? "Me" : initials(name));
+        openAvatar.setStyle("-fx-background-color: " + (mine ? "#5e6ad2" : avatarColor(current.from())) + ";");
+        openName.setText(name);
+        String email = Addresses.email(current.from());
+        boolean showEmail = email != null && !mine && !email.equalsIgnoreCase(name);
+        openEmail.setText(showEmail ? email : "");
+        show(openEmail, showEmail);
+        openTo.setText(current.to() == null || current.to().isBlank() ? "" : "To: " + current.to());
+        show(openTo, !openTo.getText().isEmpty());
+        openDate.setText(current.sentAt() == null
+                ? ""
+                : DATE.format(current.sentAt().atZoneSameInstant(ZoneId.systemDefault())));
+        show(openHead, true);
+        show(from, false);
+        show(to, false);
     }
 
     /** The message body keeps its own scrollbar, so the mouse wheel reaches it. */
@@ -372,7 +433,7 @@ final class ReaderPane {
         web.setMaxHeight(Double.MAX_VALUE);
     }
 
-    private VBox card(ThreadMessage message, boolean open) {
+    private VBox card(ThreadMessage message) {
         boolean mine = service.accountEmail() != null
                 && service.accountEmail().equalsIgnoreCase(Addresses.email(message.from()));
         String name = mine ? "Me" : MessageCell.displayName(message.from());
@@ -384,7 +445,7 @@ final class ReaderPane {
 
         Label who = new Label(name);
         who.getStyleClass().add("thread-name");
-        Label preview = new Label(open ? preview(parsed) : "");
+        Label preview = new Label();
         preview.getStyleClass().add("thread-snippet");
         preview.setTextOverrun(OverrunStyle.ELLIPSIS);
         preview.setMinWidth(0);
@@ -399,15 +460,9 @@ final class ReaderPane {
 
         HBox header = new HBox(12, avatar, text, when);
         header.setAlignment(Pos.CENTER_LEFT);
-        if (!open) {
-            header.getStyleClass().add("thread-hit");
-            header.setOnMouseClicked(e -> threadOpener.accept(message));
-        }
-        VBox card = new VBox(8, header);
-        card.getStyleClass().add("thread-card");
-        if (open) {
-            card.getStyleClass().add("open");
-        }
+        VBox card = new VBox(header);
+        card.getStyleClass().addAll("thread-card", "thread-hit");
+        card.setOnMouseClicked(e -> threadOpener.accept(message));
         return card;
     }
 
