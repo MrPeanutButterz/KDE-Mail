@@ -485,8 +485,9 @@ public final class MailService implements AutoCloseable {
         }
     }
 
+    /** Connects, or reconnects when the server has quietly dropped the connection meanwhile. */
     private void ensureConnected() throws MailException {
-        if (!connected) {
+        if (!connected || !source.isAlive()) {
             source.close();
             source.connect();
             connected = true;

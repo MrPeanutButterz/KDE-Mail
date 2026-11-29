@@ -20,6 +20,7 @@
         <atlantafx.version>2.0.1</atlantafx.version>
         <jsoup.version>1.18.3</jsoup.version>
         <keyring.version>1.0.3</keyring.version>
+        <slf4j.version>2.0.16</slf4j.version>
         <main.class>com.kdemail.Launcher</main.class>
     </properties>
 
@@ -69,6 +70,17 @@
             <version>${keyring.version}</version>
         </dependency>
 
+        <!--
+            The keychain library logs through SLF4J. Without a provider SLF4J prints a
+            "No SLF4J providers" warning and drops the messages; this one sends them to
+            java.util.logging, where the rest of KDE Mail logs too.
+        -->
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-jdk14</artifactId>
+            <version>${slf4j.version}</version>
+        </dependency>
+
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
@@ -100,6 +112,51 @@
                     <mainClass>${main.class}</mainClass>
                 </configuration>
             </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <version>3.4.2</version>
+                <configuration>
+                    <archive>
+                        <manifest>
+                            <mainClass>${main.class}</mainClass>
+                        </manifest>
+                        <manifestEntries>
+                            <!-- For a future runnable jar on Java 22+: allow native access without warnings -->
+                            <Enable-Native-Access>ALL-UNNAMED</Enable-Native-Access>
+                        </manifestEntries>
+                    </archive>
+                </configuration>
+            </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!--
+            Java 24 and newer warn when a library loads native code or uses sun.misc.Unsafe
+            (JEP 472, JEP 498). JavaFX (graphics, web) and the keychain library (via jffi) both
+            do, legitimately. Allow it explicitly so the warnings stop. Only on 24+, because
+            Java 21 doesn't know the Unsafe option and would refuse to start.
+        -->
+        <profile>
+            <id>java24-native-access</id>
+            <activation>
+                <jdk>[24,)</jdk>
+            </activation>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.openjfx</groupId>
+                        <artifactId>javafx-maven-plugin</artifactId>
+                        <configuration>
+                            <options>
+                                <option>--enable-native-access=javafx.graphics,javafx.web,ALL-UNNAMED</option>
+                                <option>--sun-misc-unsafe-memory-access=allow</option>
+                            </options>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

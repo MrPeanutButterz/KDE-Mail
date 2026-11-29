@@ -41,6 +41,8 @@ public final class IdleWatcher implements AutoCloseable {
     }
 
     static final Duration IDLE_REFRESH = Duration.ofMinutes(25);
+    /** Never renew more often than this, however impatient the server is. */
+    static final Duration MIN_REFRESH = Duration.ofSeconds(10);
     static final Duration POLL_INTERVAL = Duration.ofMinutes(2);
 
     private static final System.Logger LOG = System.getLogger(IdleWatcher.class.getName());
@@ -56,6 +58,13 @@ public final class IdleWatcher implements AutoCloseable {
     });
 
     private volatile boolean running;
+    /**
+     * How often IDLE is renewed. Starts at 25 minutes; if the server drops quiet connections
+     * sooner (TransIP does after about 30 seconds), it's lowered to fit, so the connection stays up.
+     */
+    private volatile Duration refresh = IDLE_REFRESH;
+    /** When the current IDLE connection went live (System.nanoTime), or 0. */
+    private volatile long liveSince;
     private volatile Store store;
     private volatile IMAPFolder folder;
     private Thread thread;
@@ -86,6 +95,7 @@ public final class IdleWatcher implements AutoCloseable {
                     break;
                 }
                 closeConnection();
+                adaptRefresh();
                 Duration wait = backoff.next();
                 listener.onState(State.RECONNECTING,
                         "retrying in " + wait.toSeconds() + "s (" + e.getMessage() + ")");
@@ -124,14 +134,15 @@ public final class IdleWatcher implements AutoCloseable {
 
         if (((IMAPStore) store).hasCapability("IDLE")) {
             listener.onState(State.LIVE, null);
-            long every = IDLE_REFRESH.toMinutes();
-            ScheduledFuture<?> refresh = keepAlive.scheduleAtFixedRate(this::noop, every, every, TimeUnit.MINUTES);
+            long every = refresh.toMillis();
+            ScheduledFuture<?> renew = keepAlive.scheduleAtFixedRate(this::noop, every, every, TimeUnit.MILLISECONDS);
+            liveSince = System.nanoTime();
             try {
                 while (running && f.isOpen()) {
                     f.idle(true); // returns after each server notification, or when the NOOP ends it
                 }
             } finally {
-                refresh.cancel(false);
+                renew.cancel(false);
             }
         } else {
             listener.onState(State.POLLING, "server has no IDLE, checking every "
@@ -146,6 +157,43 @@ public final class IdleWatcher implements AutoCloseable {
         if (running) {
             throw new MessagingException("folder " + folderName + " was closed by the server");
         }
+    }
+
+    /**
+     * A live connection was dropped before IDLE was even renewed: the server closes quiet
+     * connections sooner than we renew. Renew at 60% of the time it lasted from now on.
+     */
+    private void adaptRefresh() {
+        long since = liveSince;
+        liveSince = 0;
+        if (since == 0) {
+            return; // it never got to IDLE: a connect problem, not a timeout
+        }
+        Duration lived = Duration.ofNanos(System.nanoTime() - since);
+        Duration next = adapted(refresh, lived);
+        if (next.compareTo(refresh) < 0) {
+            refresh = next;
+            LOG.log(System.Logger.Level.INFO,
+                    "{0} closes quiet connections after about {1}s; renewing IDLE every {2}s from now on",
+                    account.imapHost(), lived.toSeconds(), next.toSeconds());
+        }
+    }
+
+    /** The renewal interval after a live connection lasted {@code lived}: shorter only if it died before a renewal. */
+    static Duration adapted(Duration current, Duration lived) {
+        if (lived.compareTo(current) >= 0) {
+            return current; // it survived at least one renewal: not an idle timeout
+        }
+        Duration shorter = lived.multipliedBy(6).dividedBy(10);
+        if (shorter.compareTo(MIN_REFRESH) < 0) {
+            shorter = MIN_REFRESH;
+        }
+        return shorter.compareTo(current) < 0 ? shorter : current;
+    }
+
+    /** How often IDLE is renewed right now (for tests and logs). */
+    Duration refreshInterval() {
+        return refresh;
     }
 
     /** A NOOP from another thread ends the running IDLE; the loop then starts a fresh one. */
