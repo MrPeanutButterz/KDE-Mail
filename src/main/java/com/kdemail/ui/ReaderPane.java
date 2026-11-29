@@ -10,6 +10,7 @@ import com.kdemail.store.CachedMessage;
 import com.kdemail.store.FolderState;
 import javafx.application.HostServices;
 import javafx.application.Platform;
+import javafx.event.Event;
 import javafx.beans.binding.Bindings;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
@@ -19,6 +20,7 @@ import javafx.scene.control.Label;
 import javafx.scene.control.OverrunStyle;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Tooltip;
+import javafx.scene.input.ScrollEvent;
 import javafx.scene.shape.SVGPath;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
@@ -39,8 +41,11 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletionException;
 import java.util.function.Consumer;
@@ -115,7 +120,11 @@ final class ReaderPane {
     private final Label openTo = new Label();
     private final Label openDate = new Label();
     private final HBox openHead;
-    private final java.util.Map<String, Label> snippets = new java.util.HashMap<>();
+    private final Map<String, Label> snippets = new HashMap<>();
+    /** Collapsed block per message of the conversation, by {@code folderId:uid}. */
+    private final Map<String, VBox> cards = new HashMap<>();
+    /** The conversation on screen, newest first. Empty when a single message is shown. */
+    private List<ThreadMessage> thread = List.of();
     private Consumer<ThreadMessage> threadOpener = message -> { };
     private long openFolderId = -1;
     private int threadGeneration;
@@ -162,6 +171,8 @@ final class ReaderPane {
 
         web.getStyleClass().add("reader-web");
         VBox.setVgrow(web, Priority.ALWAYS);
+        // The wheel scrolls the message, never the conversation around it.
+        web.addEventHandler(ScrollEvent.SCROLL, Event::consume);
         openLetters.getStyleClass().add("avatar-text");
         openAvatar.getStyleClass().add("avatar");
         openName.getStyleClass().add("thread-name");
@@ -187,14 +198,7 @@ final class ReaderPane {
         threadScroll.getStyleClass().add("thread-scroll");
         threadScroll.setVisible(false);
         threadScroll.setManaged(false);
-        // The open message stays outside this pane. A WebView inside a ScrollPane eats the
-        // mouse wheel, so the bar would move and the wheel would not.
-        threadScroll.setMaxHeight(280);
-        threadScroll.prefHeightProperty().bind(Bindings.createDoubleBinding(() -> {
-            double height = threadBox.getHeight();
-            return height <= 0 ? 0 : Math.min(280, height);
-        }, threadBox.heightProperty()));
-        VBox.setVgrow(threadScroll, Priority.NEVER);
+        VBox.setVgrow(threadScroll, Priority.ALWAYS);
         editDraftButton.getStyleClass().add("accent");
         setDraftMode(false);
         HBox.setHgrow(actionsSpacer, Priority.ALWAYS);
@@ -296,11 +300,17 @@ final class ReaderPane {
     }
 
     void show(FolderState folder, CachedMessage m) {
+        // Another message of the conversation on screen opens in its own place; nothing moves.
+        boolean inThread = inThread(folder.id(), m.uid());
         current = m;
         parsed = null;
         openFolderId = folder.id();
-        threadGeneration++;
-        useSingleLayout();
+        if (inThread) {
+            placeOpen();
+        } else {
+            threadGeneration++;
+            useSingleLayout();
+        }
         empty.setVisible(false);
         content.setVisible(true);
 
@@ -332,7 +342,9 @@ final class ReaderPane {
                     setAuth(parsed.auth());
                     showAttachments(parsed);
                     render(loaded.trusted());
-                    loadConversation(folder, m);
+                    if (!inThread) {
+                        loadConversation(folder, m);
+                    }
                 }));
     }
 
@@ -351,57 +363,97 @@ final class ReaderPane {
                 }));
     }
 
-    /** The opened message stays on top. Every other message is a block underneath it. */
+    /**
+     * The whole conversation, newest first, one block per message. The open message is
+     * expanded in its own place; the others are collapsed blocks. The order never changes:
+     * opening another block expands that one where it is.
+     */
     private void showThread(List<ThreadMessage> messages) {
-        threadBox.getChildren().clear();
-        snippets.clear();
-        boolean opened = false;
-        for (ThreadMessage message : messages) {
-            boolean open = current != null && message.folderId() == openFolderId && message.uid() == current.uid();
-            if (open) {
-                opened = true;
-                continue;
-            }
-            threadBox.getChildren().add(card(message));
-        }
-        if (!opened || threadBox.getChildren().isEmpty()) {
+        boolean openIsIn = messages.stream().anyMatch(this::isOpen);
+        if (!openIsIn) {
             useSingleLayout();
             return;
         }
-        if (detail.getParent() != content) {
-            content.getChildren().add(detail);
+        thread = List.copyOf(messages);
+        cards.clear();
+        snippets.clear();
+        for (ThreadMessage message : thread) {
+            cards.put(key(message), card(message));
         }
-        if (!content.getChildren().contains(threadScroll)) {
-            content.getChildren().add(threadScroll);
-        }
-        threadScroll.setVisible(true);
-        threadScroll.setManaged(true);
+        content.getChildren().remove(detail);
+        content.getChildren().setAll(actions, subject, threadScroll);
+        show(threadScroll, true);
         if (!content.getStyleClass().contains("threaded")) {
             content.getStyleClass().add("threaded");
         }
         if (!detail.getStyleClass().contains("thread-open")) {
             detail.getStyleClass().add("thread-open");
         }
+        // Tall enough to read, short enough that the next block peeks out underneath.
+        web.prefHeightProperty().bind(Bindings.createDoubleBinding(
+                () -> Math.max(260, threadScroll.getViewportBounds().getHeight() - 150),
+                threadScroll.viewportBoundsProperty()));
+        web.setMinHeight(260);
+        placeOpen();
+        loadSnippets(thread);
+    }
+
+    /** Puts the open message's expanded block where that message sits in the conversation. */
+    private void placeOpen() {
+        List<Node> blocks = new ArrayList<>(thread.size());
+        for (ThreadMessage message : thread) {
+            blocks.add(isOpen(message) ? detail : cards.get(key(message)));
+        }
+        threadBox.getChildren().setAll(blocks);
         showOpenHead();
-        fitWeb();
-        loadSnippets(messages);
+        scrollToOpen();
+    }
+
+    /** Brings the top of the expanded block into view. */
+    private void scrollToOpen() {
+        Platform.runLater(() -> {
+            if (thread.isEmpty()) {
+                return;
+            }
+            threadScroll.applyCss();
+            threadScroll.layout();
+            double total = threadBox.getHeight();
+            double view = threadScroll.getViewportBounds().getHeight();
+            double y = detail.getBoundsInParent().getMinY();
+            threadScroll.setVvalue(total <= view ? 0 : Math.min(1, Math.max(0, y / (total - view))));
+        });
+    }
+
+    private boolean inThread(long folderId, long uid) {
+        return thread.stream().anyMatch(t -> t.folderId() == folderId && t.uid() == uid);
+    }
+
+    private boolean isOpen(ThreadMessage message) {
+        return current != null && message.folderId() == openFolderId && message.uid() == current.uid();
+    }
+
+    private static String key(ThreadMessage message) {
+        return message.folderId() + ":" + message.uid();
     }
 
     private void useSingleLayout() {
-        threadScroll.setVisible(false);
-        threadScroll.setManaged(false);
-        if (detail.getParent() != content) {
-            content.getChildren().add(detail);
-        }
+        thread = List.of();
+        cards.clear();
+        snippets.clear();
+        threadBox.getChildren().clear();
+        show(threadScroll, false);
+        content.getChildren().setAll(actions, subject, detail);
         content.getStyleClass().remove("threaded");
         detail.getStyleClass().remove("thread-open");
         show(openHead, false);
         show(from, true);
         show(to, true);
-        fitWeb();
+        web.prefHeightProperty().unbind();
+        web.setPrefHeight(Region.USE_COMPUTED_SIZE);
+        web.setMinHeight(Region.USE_COMPUTED_SIZE);
     }
 
-    /** Avatar, name and date for the message that is open above the other blocks. */
+    /** Avatar, name, recipients and date at the top of the expanded block. */
     private void showOpenHead() {
         if (current == null) {
             return;
@@ -426,13 +478,6 @@ final class ReaderPane {
         show(to, false);
     }
 
-    /** The message body keeps its own scrollbar, so the mouse wheel reaches it. */
-    private void fitWeb() {
-        VBox.setVgrow(web, Priority.ALWAYS);
-        web.setPrefHeight(Region.USE_COMPUTED_SIZE);
-        web.setMaxHeight(Double.MAX_VALUE);
-    }
-
     private VBox card(ThreadMessage message) {
         boolean mine = service.accountEmail() != null
                 && service.accountEmail().equalsIgnoreCase(Addresses.email(message.from()));
@@ -450,7 +495,7 @@ final class ReaderPane {
         preview.setTextOverrun(OverrunStyle.ELLIPSIS);
         preview.setMinWidth(0);
         preview.maxWidthProperty().bind(threadScroll.widthProperty().subtract(180));
-        snippets.put(message.folderId() + ":" + message.uid(), preview);
+        snippets.put(key(message), preview);
         VBox text = new VBox(2, who, preview);
         HBox.setHgrow(text, Priority.ALWAYS);
 
@@ -470,14 +515,11 @@ final class ReaderPane {
         int generation = threadGeneration;
         int loaded = 0;
         for (ThreadMessage message : messages) {
-            if (message.folderId() == openFolderId && current != null && message.uid() == current.uid()) {
-                continue;
-            }
-            if (loaded++ >= 12) {
+            if (loaded++ >= 20) {
                 return;
             }
             FolderState folder = new FolderState(message.folderId(), message.folderName(), message.uidValidity(), 0, 0);
-            String key = message.folderId() + ":" + message.uid();
+            String key = key(message);
             service.content(folder, message.uid()).whenComplete((parsedMessage, err) -> Platform.runLater(() -> {
                 if (generation != threadGeneration || err != null) {
                     return;
