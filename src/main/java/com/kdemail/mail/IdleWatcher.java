@@ -114,6 +114,8 @@ public final class IdleWatcher implements AutoCloseable {
                 listener.onChange();
             }
         });
+        // Read, starred or deleted on another device: also a reason to sync.
+        f.addMessageChangedListener(e -> listener.onChange());
         folder = f;
         backoff.reset();
 

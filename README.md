@@ -6,7 +6,7 @@ A desktop email client in Java for **TransIP mail**. It talks straight to TransI
 
 ## Status
 
-Milestones 1–7 of the spec: IMAP sync, H2 cache, a Linear-style desktop window, live mail, safe HTML, sending, and several TransIP mailboxes with passwords in the OS keychain.
+Milestones 1–8 of the spec (installers still to come): IMAP sync, H2 cache, a Linear-style desktop window, live mail, safe HTML, sending, several TransIP mailboxes with passwords in the OS keychain, and search and organising.
 
 **Window (milestone 2)**
 
@@ -15,7 +15,16 @@ Milestones 1–7 of the spec: IMAP sync, H2 cache, a Linear-style desktop window
 - Opens instantly from the cache, then syncs in the background
 - Opening a message doesn't mark it read on the server yet
 - Light and dark theme: the ☾ / ☀ button in the header or `Ctrl+Shift+L` (`Cmd+Shift+L` on macOS); your choice is remembered in `~/.kdemail/settings.properties`. In dark mode the whole app goes dark, mail included: HTML mail is smart-inverted (colours flipped, photos and logos flipped back), like the big mail apps do
-- Shortcuts: `J` / `K` next and previous message, `F5` sync
+- Shortcuts: `J` / `K` next and previous message, `F5` sync (and the ones under milestone 6 and 8)
+
+**Search and organising (milestone 8)**
+
+- **Search**: `/` jumps to the search box; results appear as you type (subject, sender, recipients of the cached mail in this folder). **Enter** also searches on the server, in the message text and in older mail that isn't cached yet; those hits are kept. `Esc` clears it
+- **Read and star**: opening a message marks it read. `U` toggles read/unread, `S` stars
+- **Archive** `E`, **Delete** `#` or `Delete`, **Move to…** `V` (a quick folder picker: type, arrows, Enter). The message disappears at once, the next one is selected, and a toast offers **Undo** for five seconds before anything reaches the server. In Trash, Delete asks and then deletes for good
+- Archive and Trash are the folders TransIP marks as such (or called Archive/Archief, Trash/Prullenbak); Archive is created the first time if there is none
+- The same actions are on the buttons above an open message and on right-click in the list
+- **Changes made elsewhere** (read on your phone, starred or deleted in webmail) now show here too: each sync brings flags in line and drops messages that are gone from the server, and live mail also reacts to flag changes
 
 **Writing and sending (milestone 6)**
 
@@ -99,7 +108,7 @@ src/main/java/com/kdemail/
             FolderOrder        Inbox first, display names
             HtmlSanitizer      jsoup allow-list, image blocking, CSP page
             Replies            Reply / Reply all / Forward drafts
-  ui/       MailApp            JavaFX app; MainWindow, ReaderPane, ComposeWindow, DraftsWindow, MailboxDialog, MailboxesWindow, FolderCell, MessageCell, DesktopNotifier
+  ui/       MailApp            JavaFX app; MainWindow, ReaderPane, ComposeWindow, DraftsWindow, MailboxDialog, MailboxesWindow, MoveDialog, FolderCell, MessageCell, DesktopNotifier
 src/main/resources/com/kdemail/ui/linear.css   the Linear-style theme
   Launcher.java                desktop entry point
   Main.java                    console run: sync, then print the newest inbox messages
@@ -108,5 +117,6 @@ src/main/resources/com/kdemail/ui/linear.css   the Linear-style theme
 ## Next
 
 
-- Command menu (Ctrl+K), more shortcuts
-- Flag sync and removal of messages deleted on the server
+- Polish
+- Installers (jpackage) for Windows, macOS and Linux
+- Command menu (Ctrl+K)

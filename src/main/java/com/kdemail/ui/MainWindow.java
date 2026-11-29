@@ -22,12 +22,14 @@ import javafx.geometry.Pos;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
 import javafx.scene.control.MenuButton;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.control.ListView;
 import javafx.scene.control.SplitPane;
+import javafx.scene.control.TextField;
 import javafx.scene.control.TextInputControl;
 import javafx.scene.control.Tooltip;
 import javafx.scene.input.KeyCode;
@@ -88,6 +90,23 @@ final class MainWindow {
     private long currentMessageFolderId = -1;
     private boolean syncing;
 
+    // organising and search (milestone 8)
+    private final TextField search = new TextField();
+    private final PauseTransition searchDelay = new PauseTransition(Duration.millis(200));
+    private String searchText = "";
+    /** The messages behind the list right now (folder contents or search results). */
+    private List<CachedMessage> shown = List.of();
+    /** "folderId:uid" of messages archived/deleted/moved but still inside their undo window. */
+    private final java.util.Set<String> hidden = new java.util.HashSet<>();
+    private final List<Pending> pending = new java.util.ArrayList<>();
+    private String trashName;
+    private final Button toastUndo = new Button("Undo");
+    private final HBox toastBox = new HBox(12);
+
+    /** An archive/delete/move waiting five seconds for a possible Undo before it reaches the server. */
+    private record Pending(PauseTransition timer, Runnable commit) {
+    }
+
     // live mail (milestone 4)
     private final StackPane overlay = new StackPane();
     private final Label liveLabel = new Label();
@@ -105,6 +124,7 @@ final class MainWindow {
         }
         this.reader = new ReaderPane(service, host);
         reader.setActions(() -> reply(false), () -> reply(true), this::forward, this::editServerDraft);
+        reader.setOrganizeActions(this::archive, this::trash, this::toggleRead, this::toggleStar, this::moveTo);
         build();
     }
 
@@ -138,6 +158,11 @@ final class MainWindow {
         currentFolder = null;
         currentMessage = null;
         currentMessageFolderId = -1;
+        lastOpenedFolderId = -1;
+        searchText = "";
+        search.clear();
+        trashName = null;
+        shown = List.of();
         messageList.getItems().clear();
         folderList.getItems().clear();
         reader.setService(service);
@@ -332,6 +357,35 @@ final class MainWindow {
             } else if (e.getCode() == KeyCode.F) {
                 forward();
                 e.consume();
+            } else if (e.getCode() == KeyCode.E) {
+                archive();
+                e.consume();
+            } else if (e.getCode() == KeyCode.DELETE || e.getCode() == KeyCode.BACK_SPACE) {
+                trash();
+                e.consume();
+            } else if (e.getCode() == KeyCode.U) {
+                toggleRead();
+                e.consume();
+            } else if (e.getCode() == KeyCode.S) {
+                toggleStar();
+                e.consume();
+            } else if (e.getCode() == KeyCode.V) {
+                moveTo();
+                e.consume();
+            }
+        });
+        // Characters that need Shift on many keyboards ("#") are matched on the typed character.
+        scene.addEventFilter(KeyEvent.KEY_TYPED, e -> {
+            if (e.getTarget() instanceof TextInputControl t && t.isEditable()) {
+                return;
+            }
+            if ("#".equals(e.getCharacter())) {
+                trash();
+                e.consume();
+            } else if ("/".equals(e.getCharacter())) {
+                search.requestFocus();
+                search.selectAll();
+                e.consume();
             }
         });
     }
@@ -348,18 +402,24 @@ final class MainWindow {
         BorderPane.setMargin(card, new Insets(8, 8, 8, 0));
         root.setCenter(card);
 
-        toast.getStyleClass().add("toast");
-        toast.setVisible(false);
-        toast.setMouseTransparent(true);
-        StackPane.setAlignment(toast, Pos.BOTTOM_RIGHT);
-        StackPane.setMargin(toast, new Insets(0, 24, 24, 0));
+        toast.getStyleClass().add("toast-text");
+        toastUndo.getStyleClass().add("toast-undo");
+        toastUndo.setFocusTraversable(false);
+        toastBox.getChildren().addAll(toast, toastUndo);
+        toastBox.setAlignment(Pos.CENTER_LEFT);
+        toastBox.getStyleClass().add("toast");
+        toastBox.setVisible(false);
+        toastBox.setPickOnBounds(false);
+        toastBox.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        StackPane.setAlignment(toastBox, Pos.BOTTOM_RIGHT);
+        StackPane.setMargin(toastBox, new Insets(0, 24, 24, 0));
         toastTimer.setOnFinished(e -> {
-            FadeTransition out = new FadeTransition(Duration.millis(250), toast);
+            FadeTransition out = new FadeTransition(Duration.millis(250), toastBox);
             out.setToValue(0);
-            out.setOnFinished(x -> toast.setVisible(false));
+            out.setOnFinished(x -> toastBox.setVisible(false));
             out.play();
         });
-        overlay.getChildren().addAll(root, toast);
+        overlay.getChildren().addAll(root, toastBox);
     }
 
     private Region buildSidebar() {
@@ -413,7 +473,20 @@ final class MainWindow {
         outboxLabel.setManaged(false);
         outboxLabel.setOnMouseClicked(e -> retryOutbox());
         outboxLabel.setTooltip(new Tooltip("Click to try sending again"));
-        HBox header = new HBox(12, crumb, spacer, outboxLabel, liveLabel, status, themeToggle);
+        search.setPromptText("Search   /");
+        search.getStyleClass().add("search-field");
+        search.setPrefWidth(240);
+        searchDelay.setOnFinished(e -> runLocalSearch());
+        search.textProperty().addListener((obs, old, text) -> searchDelay.playFromStart());
+        search.setOnAction(e -> runServerSearch());
+        search.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
+            if (e.getCode() == KeyCode.ESCAPE) {
+                search.clear();
+                messageList.requestFocus();
+                e.consume();
+            }
+        });
+        HBox header = new HBox(12, crumb, search, spacer, outboxLabel, liveLabel, status, themeToggle);
         header.setAlignment(Pos.CENTER_LEFT);
         header.getStyleClass().add("header-bar");
         return header;
@@ -424,10 +497,28 @@ final class MainWindow {
         messageList.setCellFactory(lv -> new MessageCell());
         messageList.setPlaceholder(new Label("No messages"));
         messageList.getSelectionModel().selectedItemProperty().addListener((obs, old, row) -> {
-            if (row instanceof DateGroups.Item item) {
-                openMessage(item.message());
+            if (!(row instanceof DateGroups.Item item)) {
+                return;
+            }
+            CachedMessage m = item.message();
+            if (currentMessage != null && currentFolder != null && currentMessage.uid() == m.uid()
+                    && currentMessageFolderId == currentFolder.id()) {
+                currentMessage = m; // same message, fresher flags: no need to load it again
+                reader.updateState(m.seen(), m.flagged());
+            } else {
+                openMessage(m);
             }
         });
+        messageList.setContextMenu(new ContextMenu(
+                menuItem("Archive        E", this::archive),
+                menuItem("Delete         #", this::trash),
+                menuItem("Read / unread  U", this::toggleRead),
+                menuItem("Star           S", this::toggleStar),
+                menuItem("Move to\u2026       V", this::moveTo),
+                new SeparatorMenuItem(),
+                menuItem("Reply          R", () -> reply(false)),
+                menuItem("Reply all      A", () -> reply(true)),
+                menuItem("Forward        F", this::forward)));
 
         SplitPane split = new SplitPane(messageList, reader.node());
         split.setOrientation(Orientation.HORIZONTAL);
@@ -462,7 +553,15 @@ final class MainWindow {
     }
 
     private void openFolder(FolderState folder) {
+        boolean sameFolder = currentFolder != null && currentFolder.id() == folder.id()
+                || lastOpenedFolderId == folder.id();
+        lastOpenedFolderId = folder.id();
+        if (!sameFolder && !searchText.isEmpty()) {
+            searchText = "";
+            search.clear(); // a new folder starts unfiltered
+        }
         currentFolder = folder;
+        service.trashFolder().thenAccept(t -> Platform.runLater(() -> trashName = t));
         crumb.setText(service.accountEmail() + "  ›  " + FolderOrder.displayName(folder.fullName()));
         reader.setDraftMode(false);
         service.draftsFolder().thenAccept(drafts -> Platform.runLater(() -> {
@@ -471,6 +570,10 @@ final class MainWindow {
             }
         }));
         long keepUid = currentMessage != null && currentMessageFolderId == folder.id() ? currentMessage.uid() : -1;
+        if (!searchText.isEmpty()) {
+            runLocalSearch(); // still searching: refresh the results instead of the whole folder
+            return;
+        }
         service.messages(folder.id()).whenComplete((msgs, err) -> Platform.runLater(() -> {
             if (currentFolder == null || currentFolder.id() != folder.id()) {
                 return; // another folder was picked meanwhile
@@ -479,10 +582,22 @@ final class MainWindow {
                 status.setText("Couldn't read the cache: " + reason(err));
                 return;
             }
-            List<DateGroups.Row> rows = DateGroups.group(msgs, LocalDate.now(), ZoneId.systemDefault());
-            messageList.getItems().setAll(rows);
-            selectUid(rows, keepUid);
+            render(msgs, keepUid);
         }));
+    }
+
+    private long lastOpenedFolderId = -1;
+
+    /** Shows messages (minus the ones waiting for Undo), keeping the selection when possible. */
+    private void render(List<CachedMessage> msgs, long keepUid) {
+        shown = msgs;
+        long folderId = currentFolder == null ? -1 : currentFolder.id();
+        List<CachedMessage> visible = msgs.stream()
+                .filter(m -> !hidden.contains(folderId + ":" + m.uid()))
+                .toList();
+        List<DateGroups.Row> rows = DateGroups.group(visible, LocalDate.now(), ZoneId.systemDefault());
+        messageList.getItems().setAll(rows);
+        selectUid(rows, keepUid);
     }
 
     private void selectUid(List<DateGroups.Row> rows, long uid) {
@@ -504,6 +619,241 @@ final class MainWindow {
         currentMessage = m;
         currentMessageFolderId = folder.id();
         reader.show(folder, m);
+        if (!m.seen()) {
+            setSeen(folder, m, true); // opened = read, like every mail app
+        }
+    }
+
+    // ---- organising --------------------------------------------------------------------
+
+    private static MenuItem menuItem(String text, Runnable action) {
+        MenuItem item = new MenuItem(text);
+        item.setOnAction(e -> action.run());
+        return item;
+    }
+
+    private void toggleRead() {
+        if (currentMessage != null && currentFolder != null) {
+            setSeen(currentFolder, currentMessage, !currentMessage.seen());
+        }
+    }
+
+    private void setSeen(FolderState folder, CachedMessage m, boolean seen) {
+        updateRow(m.uid(), new CachedMessage(m.uid(), m.subject(), m.from(), m.to(), m.sentAt(), seen,
+                m.flagged(), m.hasAttachments()));
+        service.setSeen(folder, m.uid(), seen).thenRun(() -> Platform.runLater(this::refreshFolderCounts));
+    }
+
+    private void toggleStar() {
+        CachedMessage m = currentMessage;
+        FolderState folder = currentFolder;
+        if (m == null || folder == null) {
+            return;
+        }
+        boolean flagged = !m.flagged();
+        updateRow(m.uid(), new CachedMessage(m.uid(), m.subject(), m.from(), m.to(), m.sentAt(), m.seen(),
+                flagged, m.hasAttachments()));
+        service.setFlagged(folder, m.uid(), flagged);
+    }
+
+    /** Replaces one row in place (and in {@link #shown}) without reloading or re-opening it. */
+    private void updateRow(long uid, CachedMessage updated) {
+        shown = shown.stream().map(x -> x.uid() == uid ? updated : x).toList();
+        List<DateGroups.Row> rows = messageList.getItems();
+        for (int i = 0; i < rows.size(); i++) {
+            if (rows.get(i) instanceof DateGroups.Item item && item.message().uid() == uid) {
+                rows.set(i, new DateGroups.Item(updated));
+                break;
+            }
+        }
+        if (currentMessage != null && currentMessage.uid() == uid) {
+            currentMessage = updated;
+            reader.updateState(updated.seen(), updated.flagged());
+        }
+    }
+
+    /** Unread counts in the sidebar, without disturbing the selection. */
+    private void refreshFolderCounts() {
+        service.folders().thenAccept(folders -> Platform.runLater(() -> {
+            List<FolderState> items = folderList.getItems();
+            for (FolderState f : folders) {
+                for (int i = 0; i < items.size(); i++) {
+                    if (items.get(i).id() == f.id() && !items.get(i).equals(f)) {
+                        items.set(i, f);
+                    }
+                }
+            }
+        }));
+    }
+
+    private void archive() {
+        MailService svc = service;
+        organize("Archived", (f, uid) -> svc.archive(f, uid));
+    }
+
+    /** To Trash with Undo; in Trash itself it asks, then deletes for good. */
+    private void trash() {
+        MailService svc = service;
+        FolderState f = currentFolder;
+        CachedMessage m = currentMessage;
+        if (f == null || m == null) {
+            return;
+        }
+        if (f.fullName().equals(trashName)) {
+            javafx.scene.control.Alert confirm = new javafx.scene.control.Alert(
+                    javafx.scene.control.Alert.AlertType.CONFIRMATION,
+                    "This message is already in Trash. Delete it for good? This can't be undone.",
+                    javafx.scene.control.ButtonType.CANCEL, javafx.scene.control.ButtonType.OK);
+            confirm.setHeaderText("Delete forever?");
+            confirm.initOwner(scene == null ? null : scene.getWindow());
+            if (confirm.showAndWait().filter(b -> b == javafx.scene.control.ButtonType.OK).isEmpty()) {
+                return;
+            }
+            hideAndSelectNext(f, m);
+            svc.trash(f, m.uid()).whenComplete((r, err) -> Platform.runLater(() -> finished(f, m, err, "delete")));
+            return;
+        }
+        organize("Moved to Trash", (folder, uid) -> svc.trash(folder, uid));
+    }
+
+    private void moveTo() {
+        FolderState from = currentFolder;
+        if (from == null || currentMessage == null || scene == null) {
+            return;
+        }
+        MailService svc = service;
+        List<FolderState> targets = folderList.getItems().stream().filter(f -> f.id() != from.id()).toList();
+        MoveDialog.pick(scene.getWindow(), theme == Theme.DARK, targets, target ->
+                organize("Moved to " + FolderOrder.displayName(target.fullName()),
+                        (f, uid) -> svc.move(f, uid, target.fullName())));
+    }
+
+    /**
+     * Hides the message at once and selects the next one; the server only hears about it
+     * after five seconds, so Undo in the toast simply cancels it.
+     */
+    private void organize(String done, java.util.function.BiFunction<FolderState, Long,
+            java.util.concurrent.CompletableFuture<?>> action) {
+        FolderState f = currentFolder;
+        CachedMessage m = currentMessage;
+        if (f == null || m == null) {
+            return;
+        }
+        hideAndSelectNext(f, m);
+
+        PauseTransition timer = new PauseTransition(Duration.seconds(5));
+        Pending[] self = new Pending[1];
+        Runnable commit = () -> {
+            pending.remove(self[0]);
+            action.apply(f, m.uid()).whenComplete((r, err) -> Platform.runLater(() -> finished(f, m, err, "move")));
+        };
+        self[0] = new Pending(timer, commit);
+        timer.setOnFinished(e -> commit.run());
+        pending.add(self[0]);
+        timer.play();
+
+        showUndoToast(done, () -> {
+            timer.stop();
+            pending.remove(self[0]);
+            hidden.remove(f.id() + ":" + m.uid());
+            if (currentFolder != null && currentFolder.id() == f.id()) {
+                render(shown, m.uid());
+            }
+        });
+    }
+
+    private void hideAndSelectNext(FolderState f, CachedMessage m) {
+        int index = messageList.getSelectionModel().getSelectedIndex();
+        hidden.add(f.id() + ":" + m.uid());
+        currentMessage = null;
+        reader.clear();
+        render(shown, -1);
+        List<DateGroups.Row> rows = messageList.getItems();
+        if (rows.isEmpty()) {
+            return;
+        }
+        int i = Math.min(Math.max(index, 0), rows.size() - 1);
+        while (i < rows.size() && rows.get(i) instanceof DateGroups.Header) {
+            i++;
+        }
+        if (i >= rows.size()) {
+            i = rows.size() - 1;
+            while (i >= 0 && rows.get(i) instanceof DateGroups.Header) {
+                i--;
+            }
+        }
+        if (i >= 0) {
+            messageList.getSelectionModel().select(i);
+        }
+    }
+
+    /** After the server answered: drop the message for good, or bring it back with the reason. */
+    private void finished(FolderState f, CachedMessage m, Throwable err, String what) {
+        hidden.remove(f.id() + ":" + m.uid());
+        if (err != null) {
+            showToast("Couldn't " + what + " the message: " + reason(err));
+            if (currentFolder != null && currentFolder.id() == f.id()) {
+                render(shown, -1);
+            }
+            return;
+        }
+        if (currentFolder != null && currentFolder.id() == f.id()) {
+            shown = shown.stream().filter(x -> x.uid() != m.uid()).toList();
+        }
+        refreshFolderCounts();
+    }
+
+    // ---- search ------------------------------------------------------------------------
+
+    /** As you type: subject, sender and recipients of the cached messages in this folder. */
+    private void runLocalSearch() {
+        FolderState f = currentFolder;
+        if (f == null) {
+            return;
+        }
+        String text = search.getText().strip();
+        if (text.isEmpty()) {
+            if (!searchText.isEmpty()) {
+                searchText = "";
+                status.setText("");
+                openFolder(f);
+            }
+            return;
+        }
+        searchText = text;
+        service.searchLocal(f, text).whenComplete((msgs, err) -> Platform.runLater(() -> {
+            if (!text.equals(searchText) || currentFolder == null || currentFolder.id() != f.id()) {
+                return; // typed on, or switched folder
+            }
+            if (err != null) {
+                status.setText("Search failed: " + reason(err));
+                return;
+            }
+            render(msgs, currentMessage == null ? -1 : currentMessage.uid());
+            status.setText(msgs.size() + (msgs.size() == 1 ? " match" : " matches") + " \u00b7 Enter searches the server");
+        }));
+    }
+
+    /** Enter: search on the server too, including message text and older mail that isn't cached. */
+    private void runServerSearch() {
+        FolderState f = currentFolder;
+        String text = search.getText().strip();
+        if (f == null || text.isEmpty()) {
+            return;
+        }
+        searchText = text;
+        status.setText("Searching on the server\u2026");
+        service.searchServer(f, text).whenComplete((msgs, err) -> Platform.runLater(() -> {
+            if (!text.equals(searchText) || currentFolder == null || currentFolder.id() != f.id()) {
+                return;
+            }
+            if (err != null) {
+                status.setText("Server search failed: " + reason(err));
+                return;
+            }
+            render(msgs, -1);
+            status.setText(msgs.size() + " found on the server");
+        }));
     }
 
     private void sync() {
@@ -700,12 +1050,30 @@ final class MainWindow {
 
     private void showToast(String text) {
         toast.setText(text);
-        toast.setOpacity(1);
-        toast.setVisible(true);
+        toastUndo.setVisible(false);
+        toastUndo.setManaged(false);
+        toastBox.setOpacity(1);
+        toastBox.setVisible(true);
         toastTimer.playFromStart();
     }
 
+    private void showUndoToast(String text, Runnable undo) {
+        showToast(text);
+        toastUndo.setVisible(true);
+        toastUndo.setManaged(true);
+        toastUndo.setOnAction(e -> {
+            undo.run();
+            toastTimer.stop();
+            toastBox.setVisible(false);
+        });
+    }
+
     void close() {
+        // Anything still inside its undo window goes to the server now, before the app quits.
+        for (Pending p : List.copyOf(pending)) {
+            p.timer().stop();
+            p.commit().run();
+        }
         notifier.close();
     }
 

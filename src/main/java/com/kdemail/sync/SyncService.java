@@ -9,6 +9,7 @@ import com.kdemail.store.MailRepository;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Brings the local cache up to date with the server, folder by folder.
@@ -39,12 +40,34 @@ public final class SyncService {
         return new SyncReport(results);
     }
 
+    /**
+     * Brings read/unread and stars of the cached messages in line with the server, and drops
+     * the ones deleted elsewhere. Best effort: a failure here doesn't fail the folder.
+     */
+    private void syncFlags(String folder, long folderId) throws SQLException {
+        long fromUid = repository.minCachedUid(folderId);
+        if (fromUid <= 0) {
+            return;
+        }
+        try {
+            Map<Long, MailSource.FlagState> flags = source.fetchFlags(folder, fromUid);
+            if (flags != null) {
+                repository.reconcile(folderId, fromUid, flags);
+            }
+        } catch (MailException e) {
+            // next sync tries again
+        }
+    }
+
     public SyncReport.FolderResult syncFolder(String folder) throws SQLException {
         FolderState state = repository.ensureFolder(accountEmail, folder);
         try {
             FolderSnapshot snap = source.fetchNewHeaders(folder, state.uidValidity(), state.highestUid());
             repository.applySync(state.id(), snap.uidValidity(), snap.uidValidityChanged(),
                     snap.newMessages(), snap.unreadCount());
+            if (!snap.uidValidityChanged()) {
+                syncFlags(folder, state.id());
+            }
             return SyncReport.FolderResult.ok(folder, snap.newMessages().size(), snap.uidValidityChanged());
         } catch (MailException e) {
             return SyncReport.FolderResult.failed(folder, e.getMessage());

@@ -146,11 +146,11 @@ public final class MailApp extends Application {
 
     @Override
     public void stop() throws Exception {
+        if (window != null) {
+            window.close(); // first: sends archive/delete/move actions still waiting for Undo
+        }
         if (accounts != null) {
             accounts.close();
-        }
-        if (window != null) {
-            window.close();
         }
         if (repository != null) {
             repository.close();

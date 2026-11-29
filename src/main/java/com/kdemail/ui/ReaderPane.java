@@ -78,7 +78,14 @@ final class ReaderPane {
     private final Button replyAllButton = new Button("Reply all");
     private final Button forwardButton = new Button("Forward");
     private final Button editDraftButton = new Button("Edit draft");
-    private final HBox actions = new HBox(6, replyButton, replyAllButton, forwardButton, editDraftButton);
+    private final Button archiveButton = new Button("Archive");
+    private final Button trashButton = new Button("Delete");
+    private final Button readButton = new Button("Mark unread");
+    private final Button starButton = new Button("Star");
+    private final Button moveButton = new Button("Move\u2026");
+    private final Region actionsSpacer = new Region();
+    private final HBox actions = new HBox(6, replyButton, replyAllButton, forwardButton, editDraftButton,
+            actionsSpacer, archiveButton, trashButton, readButton, starButton, moveButton);
     private ParsedMessage parsed;
     private String currentPage = "";
     private boolean dark;
@@ -121,7 +128,14 @@ final class ReaderPane {
         VBox.setVgrow(web, Priority.ALWAYS);
         editDraftButton.getStyleClass().add("accent");
         setDraftMode(false);
-        for (Button b : new Button[]{replyButton, replyAllButton, forwardButton, editDraftButton}) {
+        HBox.setHgrow(actionsSpacer, Priority.ALWAYS);
+        archiveButton.setTooltip(new javafx.scene.control.Tooltip("Archive  (E)"));
+        trashButton.setTooltip(new javafx.scene.control.Tooltip("Delete  (# or Delete)"));
+        readButton.setTooltip(new javafx.scene.control.Tooltip("Read / unread  (U)"));
+        starButton.setTooltip(new javafx.scene.control.Tooltip("Star  (S)"));
+        moveButton.setTooltip(new javafx.scene.control.Tooltip("Move to folder  (V)"));
+        for (Button b : new Button[]{replyButton, replyAllButton, forwardButton, editDraftButton,
+                archiveButton, trashButton, readButton, starButton, moveButton}) {
             b.getStyleClass().add("reader-action");
             b.setFocusTraversable(false);
         }
@@ -147,6 +161,22 @@ final class ReaderPane {
     }
 
     /** In the Drafts folder the only action is to continue the draft. */
+    /** What Archive, Delete, Mark read/unread, Star and Move do. */
+    void setOrganizeActions(Runnable archive, Runnable trash, Runnable toggleRead, Runnable toggleStar,
+                            Runnable move) {
+        archiveButton.setOnAction(e -> archive.run());
+        trashButton.setOnAction(e -> trash.run());
+        readButton.setOnAction(e -> toggleRead.run());
+        starButton.setOnAction(e -> toggleStar.run());
+        moveButton.setOnAction(e -> move.run());
+    }
+
+    /** Keeps the button labels in step with the open message (also after U or S). */
+    void updateState(boolean seen, boolean flagged) {
+        readButton.setText(seen ? "Mark unread" : "Mark read");
+        starButton.setText(flagged ? "Unstar" : "Star");
+    }
+
     void setDraftMode(boolean drafts) {
         show(editDraftButton, drafts);
         show(replyButton, !drafts);
@@ -180,6 +210,7 @@ final class ReaderPane {
         content.setVisible(true);
 
         subject.setText(m.subject() == null || m.subject().isBlank() ? "(no subject)" : m.subject());
+        updateState(m.seen(), m.flagged());
         from.setText((m.from() == null ? "" : m.from())
                 + (m.sentAt() == null ? "" : "  ·  " + DATE.format(m.sentAt().atZoneSameInstant(ZoneId.systemDefault()))));
         to.setText(m.to() == null ? "" : "To: " + m.to());

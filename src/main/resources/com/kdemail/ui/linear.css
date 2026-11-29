@@ -496,3 +496,39 @@
 .mailbox-dialog .password-field {
     -fx-font-size: 13px;
 }
+
+/* ---- search and undo ------------------------------------------------------- */
+
+.search-field {
+    -fx-background-color: -kd-soft-bg;
+    -fx-background-radius: 6;
+    -fx-border-color: -kd-border;
+    -fx-border-radius: 6;
+    -fx-padding: 4 10;
+    -fx-font-size: 12.5px;
+    -fx-text-fill: -kd-text;
+    -fx-prompt-text-fill: -kd-text-3;
+}
+
+.search-field:focused {
+    -fx-border-color: -kd-accent;
+    -fx-background-color: -kd-card;
+}
+
+.toast-text {
+    -fx-text-fill: -kd-toast-text;
+    -fx-font-size: 13px;
+}
+
+.toast-undo {
+    -fx-background-color: transparent;
+    -fx-border-width: 0;
+    -fx-padding: 0 2;
+    -fx-text-fill: -kd-accent;
+    -fx-font-weight: bold;
+    -fx-cursor: hand;
+}
+
+.root.dark .toast-undo {
+    -fx-text-fill: #4d55b8;
+}

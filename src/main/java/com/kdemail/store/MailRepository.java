@@ -2,6 +2,7 @@ package com.kdemail.store;
 
 import com.kdemail.config.Mailbox;
 import com.kdemail.mail.Draft;
+import com.kdemail.mail.MailSource;
 import com.kdemail.mail.MessageHeader;
 import com.kdemail.mail.ParsedMessage;
 
@@ -274,6 +275,217 @@ public final class MailRepository implements AutoCloseable {
             ps.setString(2, address.toLowerCase(java.util.Locale.ROOT));
             ps.executeUpdate();
         }
+    }
+
+    // ---- organising: flags, moves, search ---------------------------------------------------
+
+    public synchronized void setSeen(long folderId, long uid, boolean seen) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("""
+                UPDATE message SET seen = ? WHERE folder_id = ? AND uid = ? AND seen <> ?""")) {
+            ps.setBoolean(1, seen);
+            ps.setLong(2, folderId);
+            ps.setLong(3, uid);
+            ps.setBoolean(4, seen);
+            if (ps.executeUpdate() > 0) {
+                adjustUnread(folderId, seen ? -1 : 1);
+            }
+        }
+    }
+
+    public synchronized void setFlagged(long folderId, long uid, boolean flagged) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "UPDATE message SET flagged = ? WHERE folder_id = ? AND uid = ?")) {
+            ps.setBoolean(1, flagged);
+            ps.setLong(2, folderId);
+            ps.setLong(3, uid);
+            ps.executeUpdate();
+        }
+    }
+
+    /** Removes a message from the cache (moved or deleted); its folder's unread count follows. */
+    public synchronized void deleteMessage(long folderId, long uid) throws SQLException {
+        boolean unread;
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT seen FROM message WHERE folder_id = ? AND uid = ?")) {
+            ps.setLong(1, folderId);
+            ps.setLong(2, uid);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return;
+                }
+                unread = !rs.getBoolean(1);
+            }
+        }
+        try (PreparedStatement ps = conn.prepareStatement("DELETE FROM message WHERE folder_id = ? AND uid = ?")) {
+            ps.setLong(1, folderId);
+            ps.setLong(2, uid);
+            ps.executeUpdate();
+        }
+        if (unread) {
+            adjustUnread(folderId, -1);
+        }
+    }
+
+    private void adjustUnread(long folderId, int delta) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "UPDATE folder SET unread_count = GREATEST(0, unread_count + ?) WHERE id = ?")) {
+            ps.setInt(1, delta);
+            ps.setLong(2, folderId);
+            ps.executeUpdate();
+        }
+    }
+
+    /** Lowest UID in the cache for a folder, or 0 when it's empty. */
+    public synchronized long minCachedUid(long folderId) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("SELECT COALESCE(MIN(uid), 0) FROM message WHERE folder_id = ?")) {
+            ps.setLong(1, folderId);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getLong(1);
+            }
+        }
+    }
+
+    /**
+     * Applies the server's current flags to cached messages from {@code fromUid} up and drops
+     * cached messages that are no longer on the server. One transaction.
+     */
+    public synchronized void reconcile(long folderId, long fromUid, java.util.Map<Long, MailSource.FlagState> server)
+            throws SQLException {
+        boolean autoCommit = conn.getAutoCommit();
+        conn.setAutoCommit(false);
+        try {
+            List<Long> gone = new ArrayList<>();
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT uid FROM message WHERE folder_id = ? AND uid >= ?")) {
+                ps.setLong(1, folderId);
+                ps.setLong(2, fromUid);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        if (!server.containsKey(rs.getLong(1))) {
+                            gone.add(rs.getLong(1));
+                        }
+                    }
+                }
+            }
+            try (PreparedStatement ps = conn.prepareStatement("DELETE FROM message WHERE folder_id = ? AND uid = ?")) {
+                for (long uid : gone) {
+                    ps.setLong(1, folderId);
+                    ps.setLong(2, uid);
+                    ps.addBatch();
+                }
+                ps.executeBatch();
+            }
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "UPDATE message SET seen = ?, flagged = ? WHERE folder_id = ? AND uid = ? AND (seen <> ? OR flagged <> ?)")) {
+                for (java.util.Map.Entry<Long, MailSource.FlagState> e : server.entrySet()) {
+                    ps.setBoolean(1, e.getValue().seen());
+                    ps.setBoolean(2, e.getValue().flagged());
+                    ps.setLong(3, folderId);
+                    ps.setLong(4, e.getKey());
+                    ps.setBoolean(5, e.getValue().seen());
+                    ps.setBoolean(6, e.getValue().flagged());
+                    ps.addBatch();
+                }
+                ps.executeBatch();
+            }
+            conn.commit();
+        } catch (SQLException e) {
+            conn.rollback();
+            throw e;
+        } finally {
+            conn.setAutoCommit(autoCommit);
+        }
+    }
+
+    /**
+     * Cached messages in a folder whose subject, sender or recipients contain the text
+     * (case-insensitive), newest first.
+     */
+    public synchronized List<CachedMessage> search(long folderId, String text, int limit) throws SQLException {
+        String like = "%" + text.toLowerCase(java.util.Locale.ROOT).replace("\\", "\\\\")
+                .replace("%", "\\%").replace("_", "\\_") + "%";
+        try (PreparedStatement ps = conn.prepareStatement("""
+                SELECT uid, subject, from_addr, to_addrs, sent_at, seen, flagged, has_attachments
+                FROM message WHERE folder_id = ?
+                  AND (LOWER(subject) LIKE ? ESCAPE '\\' OR LOWER(from_addr) LIKE ? ESCAPE '\\'
+                       OR LOWER(to_addrs) LIKE ? ESCAPE '\\')
+                ORDER BY sent_at DESC NULLS LAST, uid DESC
+                LIMIT ?""")) {
+            ps.setLong(1, folderId);
+            ps.setString(2, like);
+            ps.setString(3, like);
+            ps.setString(4, like);
+            ps.setInt(5, limit);
+            try (ResultSet rs = ps.executeQuery()) {
+                return cachedMessages(rs);
+            }
+        }
+    }
+
+    /** These messages from the cache (e.g. server search results), newest first. */
+    public synchronized List<CachedMessage> messagesByUid(long folderId, List<Long> uids) throws SQLException {
+        if (uids.isEmpty()) {
+            return List.of();
+        }
+        String marks = String.join(",", java.util.Collections.nCopies(uids.size(), "?"));
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT uid, subject, from_addr, to_addrs, sent_at, seen, flagged, has_attachments FROM message "
+                        + "WHERE folder_id = ? AND uid IN (" + marks + ") ORDER BY sent_at DESC NULLS LAST, uid DESC")) {
+            ps.setLong(1, folderId);
+            for (int i = 0; i < uids.size(); i++) {
+                ps.setLong(i + 2, uids.get(i));
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                return cachedMessages(rs);
+            }
+        }
+    }
+
+    /** Adds older messages (from a server search) without touching the folder's sync state. */
+    public synchronized void addOlderMessages(long folderId, List<MessageHeader> messages) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("""
+                MERGE INTO message (folder_id, uid, message_id, subject, from_addr, to_addrs,
+                                    sent_at, size_bytes, seen, flagged, answered, has_attachments)
+                KEY (folder_id, uid)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""")) {
+            for (MessageHeader m : messages) {
+                ps.setLong(1, folderId);
+                ps.setLong(2, m.uid());
+                ps.setString(3, m.messageId());
+                ps.setString(4, m.subject());
+                ps.setString(5, m.from());
+                ps.setString(6, m.to());
+                if (m.sentAt() == null) {
+                    ps.setNull(7, Types.TIMESTAMP_WITH_TIMEZONE);
+                } else {
+                    ps.setObject(7, m.sentAt());
+                }
+                ps.setInt(8, m.sizeBytes());
+                ps.setBoolean(9, m.seen());
+                ps.setBoolean(10, m.flagged());
+                ps.setBoolean(11, m.answered());
+                ps.setBoolean(12, m.hasAttachments());
+                ps.addBatch();
+            }
+            ps.executeBatch();
+        }
+    }
+
+    private static List<CachedMessage> cachedMessages(ResultSet rs) throws SQLException {
+        List<CachedMessage> out = new ArrayList<>();
+        while (rs.next()) {
+            out.add(new CachedMessage(
+                    rs.getLong("uid"),
+                    rs.getString("subject"),
+                    rs.getString("from_addr"),
+                    rs.getString("to_addrs"),
+                    rs.getObject("sent_at", OffsetDateTime.class),
+                    rs.getBoolean("seen"),
+                    rs.getBoolean("flagged"),
+                    rs.getBoolean("has_attachments")));
+        }
+        return out;
     }
 
     // ---- mailboxes --------------------------------------------------------------------------

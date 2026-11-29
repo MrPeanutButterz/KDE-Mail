@@ -45,6 +45,7 @@ public final class MailService implements AutoCloseable {
     private final ExecutorService mailThread = daemonThread("mail");
     private final ExecutorService sendThread = daemonThread("send");
     private boolean connected;
+    private final java.util.Map<MailSource.Special, String> specialFolders = new java.util.EnumMap<>(MailSource.Special.class);
     private boolean draftsFolderKnown;
     private String draftsFolderName;
 
@@ -193,6 +194,151 @@ public final class MailService implements AutoCloseable {
 
     public CompletableFuture<Integer> outboxCount() {
         return run(() -> repository.outboxCount(accountEmail));
+    }
+
+    // ---- organising -----------------------------------------------------------------------
+
+    /**
+     * Read or unread. The cache changes at once (so the list and counts update), then the
+     * server. If the server can't be reached, the next sync puts the server's state back.
+     */
+    public CompletableFuture<Void> setSeen(FolderState folder, long uid, boolean seen) {
+        return run(() -> {
+            repository.setSeen(folder.id(), uid, seen);
+            setFlagOnServer(folder, uid, MailSource.Flag.SEEN, seen);
+            return null;
+        });
+    }
+
+    /** Star or unstar; same approach as {@link #setSeen}. */
+    public CompletableFuture<Void> setFlagged(FolderState folder, long uid, boolean flagged) {
+        return run(() -> {
+            repository.setFlagged(folder.id(), uid, flagged);
+            setFlagOnServer(folder, uid, MailSource.Flag.FLAGGED, flagged);
+            return null;
+        });
+    }
+
+    private void setFlagOnServer(FolderState folder, long uid, MailSource.Flag flag, boolean value) {
+        try {
+            ensureConnected();
+            source.setFlag(folder.fullName(), uid, flag, value);
+        } catch (MailException e) {
+            connected = false;
+            LOG.log(System.Logger.Level.WARNING, "Flag not changed on the server: {0}", e.getMessage());
+        }
+    }
+
+    /** Moves a message on the server, then drops it from this folder's cache. Fails loudly. */
+    public CompletableFuture<Void> move(FolderState folder, long uid, String targetFolder) {
+        return run(() -> {
+            moveNow(folder, uid, targetFolder);
+            return null;
+        });
+    }
+
+    /** To the Archive folder (made on the server the first time). Returns the folder name. */
+    public CompletableFuture<String> archive(FolderState folder, long uid) {
+        return run(() -> {
+            String archive = special(MailSource.Special.ARCHIVE);
+            moveNow(folder, uid, archive);
+            return archive;
+        });
+    }
+
+    /** To Trash; a message already in Trash is deleted for good. Returns the Trash folder name. */
+    public CompletableFuture<String> trash(FolderState folder, long uid) {
+        return run(() -> {
+            String trash = special(MailSource.Special.TRASH);
+            if (folder.fullName().equals(trash)) {
+                ensureConnected();
+                try {
+                    source.deleteForever(folder.fullName(), uid);
+                } catch (MailException e) {
+                    connected = false;
+                    throw e;
+                }
+                repository.deleteMessage(folder.id(), uid);
+            } else {
+                moveNow(folder, uid, trash);
+            }
+            return trash;
+        });
+    }
+
+    /** The Trash folder's name, or null when unknown yet (offline). */
+    public CompletableFuture<String> trashFolder() {
+        return run(() -> {
+            try {
+                return special(MailSource.Special.TRASH);
+            } catch (MailException e) {
+                return null;
+            }
+        });
+    }
+
+    private void moveNow(FolderState folder, long uid, String target) throws Exception {
+        ensureConnected();
+        try {
+            source.move(folder.fullName(), uid, target);
+        } catch (MailException e) {
+            connected = false;
+            throw e;
+        }
+        repository.deleteMessage(folder.id(), uid);
+    }
+
+    /** A special folder's name, looked up once and created on the server when missing. */
+    private String special(MailSource.Special which) throws MailException {
+        String known = specialFolders.get(which);
+        if (known != null) {
+            return known;
+        }
+        ensureConnected();
+        String name;
+        try {
+            name = source.specialFolder(which, true);
+        } catch (MailException e) {
+            connected = false;
+            throw e;
+        }
+        if (name == null) {
+            throw new MailException("This server has no " + which.name().toLowerCase(java.util.Locale.ROOT)
+                    + " folder.", null);
+        }
+        specialFolders.put(which, name);
+        return name;
+    }
+
+    /** Instant search in the cached messages of a folder (subject, sender, recipients). */
+    public CompletableFuture<List<CachedMessage>> searchLocal(FolderState folder, String text) {
+        return run(() -> repository.search(folder.id(), text, LIST_LIMIT));
+    }
+
+    /**
+     * Search on the server, in the message text too and in older mail that isn't cached;
+     * results not cached yet are fetched and kept.
+     */
+    public CompletableFuture<List<CachedMessage>> searchServer(FolderState folder, String text) {
+        return run(() -> {
+            ensureConnected();
+            List<Long> uids;
+            try {
+                uids = source.search(folder.fullName(), text);
+                java.util.Set<Long> cached = new java.util.HashSet<>();
+                for (CachedMessage m : repository.messagesByUid(folder.id(), uids)) {
+                    cached.add(m.uid());
+                }
+                List<Long> missing = uids.stream().filter(u -> !cached.contains(u)).toList();
+                if (!missing.isEmpty()) {
+                    repository.addOlderMessages(folder.id(), source.fetchHeaders(folder.fullName(), missing));
+                }
+            } catch (MailException e) {
+                connected = false;
+                throw e;
+            }
+            return repository.messagesByUid(folder.id(), uids);
+        });
     }
 
     // ---- drafts ------------------------------------------------------------------------

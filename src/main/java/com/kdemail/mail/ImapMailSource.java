@@ -246,6 +246,216 @@ public final class ImapMailSource implements MailSource {
         return leaf.toLowerCase(java.util.Locale.ROOT);
     }
 
+    // ---- organising ----------------------------------------------------------------------
+
+    @Override
+    public void setFlag(String folderName, long uid, Flag flag, boolean value) throws MailException {
+        Folder folder = null;
+        try {
+            folder = store.getFolder(folderName);
+            folder.open(Folder.READ_WRITE);
+            Message m = ((UIDFolder) folder).getMessageByUID(uid);
+            if (m != null) {
+                m.setFlag(flag == Flag.SEEN ? Flags.Flag.SEEN : Flags.Flag.FLAGGED, value);
+            }
+        } catch (MessagingException e) {
+            throw new MailException("Couldn't update the message on the server: " + e.getMessage(), e);
+        } finally {
+            closeQuietly(folder);
+        }
+    }
+
+    /** Uses IMAP MOVE when the server has it, else copy + delete. */
+    @Override
+    public void move(String folderName, long uid, String targetFolder) throws MailException {
+        Folder folder = null;
+        try {
+            folder = store.getFolder(folderName);
+            folder.open(Folder.READ_WRITE);
+            Message m = ((UIDFolder) folder).getMessageByUID(uid);
+            if (m == null) {
+                return; // already gone
+            }
+            Message[] one = {m};
+            Folder target = store.getFolder(targetFolder);
+            if (hasCapability("MOVE")) {
+                ((org.eclipse.angus.mail.imap.IMAPFolder) folder).moveMessages(one, target);
+            } else {
+                folder.copyMessages(one, target);
+                m.setFlag(Flags.Flag.DELETED, true);
+                expunge(folder, one);
+            }
+        } catch (MessagingException e) {
+            throw new MailException("Couldn't move the message: " + e.getMessage(), e);
+        } finally {
+            closeQuietly(folder);
+        }
+    }
+
+    @Override
+    public void deleteForever(String folderName, long uid) throws MailException {
+        Folder folder = null;
+        try {
+            folder = store.getFolder(folderName);
+            folder.open(Folder.READ_WRITE);
+            Message m = ((UIDFolder) folder).getMessageByUID(uid);
+            if (m != null) {
+                m.setFlag(Flags.Flag.DELETED, true);
+                expunge(folder, new Message[]{m});
+            }
+        } catch (MessagingException e) {
+            throw new MailException("Couldn't delete the message: " + e.getMessage(), e);
+        } finally {
+            closeQuietly(folder);
+        }
+    }
+
+    /** Only these messages when the server can (UIDPLUS), else every message marked deleted. */
+    private void expunge(Folder folder, Message[] messages) throws MessagingException {
+        if (hasCapability("UIDPLUS")) {
+            ((org.eclipse.angus.mail.imap.IMAPFolder) folder).expunge(messages);
+        } else {
+            folder.expunge();
+        }
+    }
+
+    private boolean hasCapability(String name) throws MessagingException {
+        return ((org.eclipse.angus.mail.imap.IMAPStore) store).hasCapability(name);
+    }
+
+    @Override
+    public String specialFolder(Special special, boolean create) throws MailException {
+        String use;
+        java.util.Set<String> names;
+        String newName;
+        switch (special) {
+            case TRASH -> {
+                use = "\\Trash";
+                names = java.util.Set.of("trash", "deleted items", "deleted messages", "prullenbak", "verwijderde items");
+                newName = "Trash";
+            }
+            case ARCHIVE -> {
+                use = "\\Archive";
+                names = java.util.Set.of("archive", "archief");
+                newName = "Archive";
+            }
+            default -> {
+                use = "\\Junk";
+                names = java.util.Set.of("junk", "spam", "junk e-mail", "ongewenste e-mail");
+                newName = "Junk";
+            }
+        }
+        try {
+            Folder f = findSpecialFolder(use, names);
+            if (f == null && create) {
+                // In the personal namespace, so "INBOX.Archive" on servers that keep folders under the inbox.
+                Folder[] personal = store.getPersonalNamespaces();
+                Folder parent = personal.length > 0 ? personal[0] : store.getDefaultFolder();
+                f = parent.getFolder(newName);
+                if (!f.exists()) {
+                    f.create(Folder.HOLDS_MESSAGES);
+                }
+            }
+            return f == null ? null : f.getFullName();
+        } catch (MessagingException e) {
+            throw new MailException("Couldn't find the " + newName + " folder: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public List<Long> search(String folderName, String text) throws MailException {
+        Folder folder = null;
+        try {
+            folder = store.getFolder(folderName);
+            folder.open(Folder.READ_ONLY);
+            jakarta.mail.search.SearchTerm term = new jakarta.mail.search.OrTerm(new jakarta.mail.search.SearchTerm[]{
+                    new jakarta.mail.search.SubjectTerm(text),
+                    new jakarta.mail.search.FromStringTerm(text),
+                    new jakarta.mail.search.RecipientStringTerm(Message.RecipientType.TO, text),
+                    new jakarta.mail.search.BodyTerm(text)});
+            Message[] found = folder.search(term);
+            FetchProfile fp = new FetchProfile();
+            fp.add(UIDFolder.FetchProfileItem.UID);
+            folder.fetch(found, fp);
+            List<Long> uids = new ArrayList<>(found.length);
+            for (Message m : found) {
+                uids.add(((UIDFolder) folder).getUID(m));
+            }
+            uids.sort(java.util.Comparator.reverseOrder());
+            return uids.size() > 200 ? uids.subList(0, 200) : uids;
+        } catch (MessagingException e) {
+            throw new MailException("Couldn't search on the server: " + e.getMessage(), e);
+        } finally {
+            closeQuietly(folder);
+        }
+    }
+
+    @Override
+    public List<MessageHeader> fetchHeaders(String folderName, List<Long> uids) throws MailException {
+        if (uids.isEmpty()) {
+            return List.of();
+        }
+        Folder folder = null;
+        try {
+            folder = store.getFolder(folderName);
+            folder.open(Folder.READ_ONLY);
+            UIDFolder uidFolder = (UIDFolder) folder;
+            long[] wanted = uids.stream().mapToLong(Long::longValue).toArray();
+            List<Message> found = new ArrayList<>();
+            for (Message m : uidFolder.getMessagesByUID(wanted)) {
+                if (m != null) {
+                    found.add(m);
+                }
+            }
+            Message[] messages = found.toArray(new Message[0]);
+            FetchProfile fp = new FetchProfile();
+            fp.add(FetchProfile.Item.ENVELOPE);
+            fp.add(FetchProfile.Item.FLAGS);
+            fp.add(FetchProfile.Item.CONTENT_INFO);
+            fp.add(UIDFolder.FetchProfileItem.UID);
+            folder.fetch(messages, fp);
+            List<MessageHeader> headers = new ArrayList<>(messages.length);
+            for (Message m : messages) {
+                headers.add(toHeader(uidFolder.getUID(m), m));
+            }
+            return headers;
+        } catch (MessagingException e) {
+            throw new MailException("Couldn't load the search results: " + e.getMessage(), e);
+        } finally {
+            closeQuietly(folder);
+        }
+    }
+
+    @Override
+    public java.util.Map<Long, FlagState> fetchFlags(String folderName, long fromUid) throws MailException {
+        Folder folder = null;
+        try {
+            folder = store.getFolder(folderName);
+            folder.open(Folder.READ_ONLY);
+            UIDFolder uidFolder = (UIDFolder) folder;
+            if (folder.getMessageCount() == 0) {
+                return java.util.Map.of();
+            }
+            Message[] messages = uidFolder.getMessagesByUID(fromUid, UIDFolder.LASTUID);
+            FetchProfile fp = new FetchProfile();
+            fp.add(FetchProfile.Item.FLAGS);
+            fp.add(UIDFolder.FetchProfileItem.UID);
+            folder.fetch(messages, fp);
+            java.util.Map<Long, FlagState> flags = new java.util.HashMap<>();
+            for (Message m : messages) {
+                long uid = uidFolder.getUID(m);
+                if (uid >= fromUid) {
+                    flags.put(uid, new FlagState(m.isSet(Flags.Flag.SEEN), m.isSet(Flags.Flag.FLAGGED)));
+                }
+            }
+            return flags;
+        } catch (MessagingException e) {
+            throw new MailException("Couldn't check flags in " + folderName + ": " + e.getMessage(), e);
+        } finally {
+            closeQuietly(folder);
+        }
+    }
+
     private static MessageHeader toHeader(long uid, Message m) throws MessagingException {
         Date date = m.getSentDate() != null ? m.getSentDate() : m.getReceivedDate();
         return new MessageHeader(
