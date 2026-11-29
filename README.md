@@ -6,7 +6,7 @@ A desktop email client in Java for **TransIP mail**. It talks straight to TransI
 
 ## Status
 
-Milestones 1–6 of the spec: IMAP sync, H2 cache, a Linear-style desktop window, live mail, safe HTML and sending.
+Milestones 1–7 of the spec: IMAP sync, H2 cache, a Linear-style desktop window, live mail, safe HTML, sending, and several TransIP mailboxes with passwords in the OS keychain.
 
 **Window (milestone 2)**
 
@@ -58,30 +58,21 @@ Milestones 1–6 of the spec: IMAP sync, H2 cache, a Linear-style desktop window
 
 ## Run it
 
-1. Create `~/.kdemail/account.properties` (see [`account.example.properties`](account.example.properties)):
+```bash
+mvn test
+mvn javafx:run
+```
 
-   ```properties
-   email=you@yourdomain.nl
-   name=Your Name
-   ```
+The first time, KDE Mail asks for your TransIP mailbox: email address, the name people should see, and the password. It logs in to IMAP and SMTP before saving, so a wrong password is caught straight away. The TransIP servers are built in (IMAP `imap.transip.email` on 993 and SMTP `smtp.transip.email` on 465, both SSL, with your address as the username); they're under **Server settings** in case TransIP ever changes them.
 
-   That's all: the TransIP servers are built in (IMAP `imap.transip.email` on 993 and SMTP `smtp.transip.email` on 465, both SSL, with your email address as the username). `imap.host`, `smtp.host`, the ports and `username` can still be set if TransIP ever changes them.
+**Several mailboxes**: add more via the mailbox menu at the top of the sidebar (**Add mailbox…**). Switch with that menu or `Ctrl+1` … `Ctrl+9` (`Cmd` on macOS). Every mailbox gets live mail, not just the one on screen; new mail elsewhere shows as a toast with the address. **Manage mailboxes…** renames one, changes its password, or removes it from this computer (cached mail, drafts, outbox and saved password; nothing on TransIP is touched). KDE Mail opens the mailbox you used last.
 
-2. Put your mailbox password in an environment variable (never in the file):
+**Passwords** are kept in your operating system's keychain: Windows Credential Manager, the macOS Keychain, or GNOME Secret Service / KWallet on Linux. Never in a file. On a computer without a keychain, KDE Mail keeps them until you close it and asks again next time.
 
-   ```bash
-   export KDEMAIL_PASSWORD='your-mailbox-password'
-   ```
+**Coming from an earlier version?** An existing `~/.kdemail/account.properties` is moved into the app on the first start (with the password from `KDEMAIL_PASSWORD` if it's set), so you don't have to enter anything again. After that the file isn't read anymore by the desktop app; you can delete it.
 
-3. Build, test and run:
-
-   ```bash
-   mvn test
-   mvn javafx:run          # the desktop window
-   ```
-
-   The console version from milestone 1 still works:
-   `mvn -q compile exec:java -Dexec.mainClass=com.kdemail.Main`
+The console version from milestone 1 still uses that file and `KDEMAIL_PASSWORD`:
+`mvn -q compile exec:java -Dexec.mainClass=com.kdemail.Main`
 
 The cache lives at `~/.kdemail/mail.mv.db`. Deleting it is safe; the next run just syncs again.
 
@@ -91,7 +82,9 @@ The cache lives at `~/.kdemail/mail.mv.db`. Deleting it is safe; the next run ju
 
 ```
 src/main/java/com/kdemail/
-  config/   AccountConfig      account settings; password from KDEMAIL_PASSWORD
+  config/   Mailbox            a saved TransIP mailbox (no password)
+            PasswordStore      passwords in the OS keychain (java-keyring)
+            AccountConfig      everything needed to connect
   mail/     ImapMailSource     Angus Mail: connect, list folders, fetch messages, append to Sent
             SmtpTransport      SMTP with STARTTLS or SSL; MessageBuilder turns a Draft into bytes
             IdleWatcher        IMAP IDLE on the inbox, keepalive, reconnect with Backoff
@@ -100,12 +93,13 @@ src/main/java/com/kdemail/
   store/    MailRepository     H2 schema and queries (folders, messages, trusted senders, outbox, drafts)
             MessageCache       downloaded .eml files on disk
   sync/     SyncService        UIDVALIDITY check + incremental fetch per folder
-  app/      MailService        runs all mail and database work on one background thread
+  app/      Accounts           the open mailboxes, each with its own MailService and IDLE watcher
+            MailService        runs all mail and database work on one background thread
             DateGroups         Today / Yesterday / ... grouping for the list
             FolderOrder        Inbox first, display names
             HtmlSanitizer      jsoup allow-list, image blocking, CSP page
             Replies            Reply / Reply all / Forward drafts
-  ui/       MailApp            JavaFX app; MainWindow, ReaderPane, ComposeWindow, DraftsWindow, FolderCell, MessageCell, DesktopNotifier
+  ui/       MailApp            JavaFX app; MainWindow, ReaderPane, ComposeWindow, DraftsWindow, MailboxDialog, MailboxesWindow, FolderCell, MessageCell, DesktopNotifier
 src/main/resources/com/kdemail/ui/linear.css   the Linear-style theme
   Launcher.java                desktop entry point
   Main.java                    console run: sync, then print the newest inbox messages

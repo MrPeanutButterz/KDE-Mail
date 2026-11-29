@@ -2,6 +2,7 @@ package com.kdemail.ui;
 
 import com.kdemail.app.DateGroups;
 import com.kdemail.app.FolderOrder;
+import com.kdemail.app.Accounts;
 import com.kdemail.app.MailService;
 import com.kdemail.app.Replies;
 import com.kdemail.app.Settings;
@@ -22,6 +23,9 @@ import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
+import javafx.scene.control.MenuButton;
+import javafx.scene.control.MenuItem;
+import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.control.ListView;
 import javafx.scene.control.SplitPane;
 import javafx.scene.control.TextInputControl;
@@ -50,7 +54,20 @@ import javafx.util.Duration;
  */
 final class MainWindow {
 
-    private final MailService service;
+    private final Accounts accounts;
+    private Accounts.Session current;
+    private MailService service;
+    private final MenuButton accountMenu = new MenuButton();
+    /** Live-mail bookkeeping per mailbox. */
+    private final java.util.Map<Accounts.Session, Live> live = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static final class Live {
+        boolean initialSyncDone; // no "500 new messages" toast on the very first sync
+        boolean inboxSyncRunning;
+        boolean inboxSyncAgain;
+        IdleWatcher.State state = IdleWatcher.State.CONNECTING;
+        String detail;
+    }
     private final BorderPane root = new BorderPane();
 
     private final ListView<FolderState> folderList = new ListView<>();
@@ -77,13 +94,15 @@ final class MainWindow {
     private final Label toast = new Label();
     private final PauseTransition toastTimer = new PauseTransition(Duration.seconds(4));
     private final DesktopNotifier notifier = new DesktopNotifier();
-    private boolean inboxSyncRunning;
-    private boolean inboxSyncAgain;
-    private boolean initialSyncDone; // no "500 new messages" toast on the very first sync
 
-    MainWindow(MailService service, HostServices host, Settings settings) {
-        this.service = service;
+    MainWindow(Accounts accounts, Accounts.Session first, HostServices host, Settings settings) {
+        this.accounts = accounts;
+        this.current = first;
+        this.service = first.service();
         this.settings = settings;
+        for (Accounts.Session s : accounts.sessions()) {
+            live.put(s, new Live());
+        }
         this.reader = new ReaderPane(service, host);
         reader.setActions(() -> reply(false), () -> reply(true), this::forward, this::editServerDraft);
         build();
@@ -93,11 +112,156 @@ final class MainWindow {
         return overlay;
     }
 
-    /** Shows the cache first, then syncs with the server. */
+    /** Shows the cache first, then syncs with the server; other mailboxes sync in the background. */
     void start() {
         refreshDrafts();
         refreshOutbox();
         reloadFolders().thenRun(() -> Platform.runLater(this::sync));
+        for (Accounts.Session s : accounts.sessions()) {
+            if (s != current) {
+                syncInBackground(s);
+            }
+        }
+    }
+
+    // ---- mailboxes ---------------------------------------------------------------------
+
+    /** Shows another mailbox: its folders, drafts, outbox and live state. */
+    void switchTo(Accounts.Session s) {
+        if (s == current) {
+            return;
+        }
+        current = s;
+        service = s.service();
+        settings.set("mailbox", s.mailbox().email()); // open this one next time
+        live.computeIfAbsent(s, k -> new Live());
+        currentFolder = null;
+        currentMessage = null;
+        currentMessageFolderId = -1;
+        messageList.getItems().clear();
+        folderList.getItems().clear();
+        reader.setService(service);
+        crumb.setText("");
+        status.setText("");
+        rebuildAccountMenu();
+        showLive(s);
+        refreshDrafts();
+        refreshOutbox();
+        reloadFolders().thenRun(() -> Platform.runLater(this::sync));
+    }
+
+    private void rebuildAccountMenu() {
+        accountMenu.setText(current.mailbox().label());
+        accountMenu.getItems().clear();
+        int n = 1;
+        for (Accounts.Session s : accounts.sessions()) {
+            String prefix = s == current ? "\u2713  " : "     ";
+            MenuItem item = new MenuItem(prefix + s.mailbox().label() + "   " + s.mailbox().email()
+                    + (n <= 9 ? "   Ctrl+" + n : ""));
+            item.setOnAction(e -> switchTo(s));
+            accountMenu.getItems().add(item);
+            n++;
+        }
+        MenuItem add = new MenuItem("Add mailbox\u2026");
+        add.setOnAction(e -> addMailbox());
+        MenuItem manage = new MenuItem("Manage mailboxes\u2026");
+        manage.setOnAction(e -> manageMailboxes());
+        accountMenu.getItems().addAll(new SeparatorMenuItem(), add, manage);
+    }
+
+    private void addMailbox() {
+        if (scene == null) {
+            return;
+        }
+        MailboxDialog.add(scene.getWindow(), theme == Theme.DARK, accounts.passwords().persistent()).ifPresent(r -> {
+            try {
+                Accounts.Session s = accounts.add(r.mailbox(), r.password());
+                mailboxAdded(s);
+            } catch (Exception e) {
+                showToast("Couldn't save the mailbox: " + e.getMessage());
+            }
+        });
+    }
+
+    private void manageMailboxes() {
+        if (scene == null) {
+            return;
+        }
+        new MailboxesWindow(accounts, scene.getWindow(), theme == Theme.DARK, new MailboxesWindow.Callbacks() {
+            @Override
+            public void added(Accounts.Session s) {
+                mailboxAdded(s);
+            }
+
+            @Override
+            public void replaced(Accounts.Session old, Accounts.Session now) {
+                live.remove(old);
+                live.put(now, new Live());
+                if (current == old) {
+                    current = null;
+                    switchTo(now);
+                } else {
+                    rebuildAccountMenu();
+                    syncInBackground(now);
+                }
+            }
+
+            @Override
+            public void removed(Accounts.Session s) {
+                live.remove(s);
+                if (current != s) {
+                    rebuildAccountMenu();
+                    return;
+                }
+                List<Accounts.Session> left = accounts.sessions();
+                if (!left.isEmpty()) {
+                    current = null;
+                    switchTo(left.get(0));
+                    return;
+                }
+                // The last one is gone: ask for a new mailbox, or quit.
+                java.util.Optional<MailboxDialog.Result> r = MailboxDialog.add(scene.getWindow(),
+                        theme == Theme.DARK, accounts.passwords().persistent());
+                if (r.isEmpty()) {
+                    Platform.exit();
+                    return;
+                }
+                try {
+                    current = null;
+                    mailboxAdded(accounts.add(r.get().mailbox(), r.get().password()));
+                } catch (Exception e) {
+                    Platform.exit();
+                }
+            }
+        }).show();
+    }
+
+    private void mailboxAdded(Accounts.Session s) {
+        live.put(s, new Live());
+        if (current == null) {
+            current = s; // switchTo needs a different current; set and refresh directly
+            service = s.service();
+            reader.setService(service);
+            rebuildAccountMenu();
+            refreshDrafts();
+            refreshOutbox();
+            reloadFolders().thenRun(() -> Platform.runLater(this::sync));
+        } else {
+            switchTo(s);
+        }
+    }
+
+    /** First sync of a mailbox that isn't on screen; new mail there is announced afterwards. */
+    private void syncInBackground(Accounts.Session s) {
+        s.service().sync().whenComplete((report, err) -> Platform.runLater(() -> {
+            Live l = live.get(s);
+            if (l != null) {
+                l.initialSyncDone = true;
+            }
+            if (err == null) {
+                s.service().retryOutbox();
+            }
+        }));
     }
 
     /** Applies the saved theme (light by default) to the window. */
@@ -122,7 +286,8 @@ final class MainWindow {
 
     /**
      * J/K move through the list, C compose, R reply, A reply all, F forward, F5 syncs,
-     * Ctrl/Cmd+Shift+L switches theme. Single letters are ignored while typing.
+     * Ctrl/Cmd+1..9 switches mailbox, Ctrl/Cmd+Shift+L switches theme. Single letters are
+     * ignored while typing.
      */
     void installShortcuts(Scene scene) {
         scene.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
@@ -130,6 +295,15 @@ final class MainWindow {
                 toggleTheme();
                 e.consume();
                 return;
+            }
+            if (e.isShortcutDown() && !e.isShiftDown() && e.getCode().isDigitKey()) {
+                int index = e.getCode().getCode() - KeyCode.DIGIT1.getCode(); // Ctrl+1 = first mailbox
+                List<Accounts.Session> all = accounts.sessions();
+                if (index >= 0 && index < all.size() && e.getCode() != KeyCode.DIGIT0) {
+                    switchTo(all.get(index));
+                    e.consume();
+                    return;
+                }
             }
             if (e.getTarget() instanceof TextInputControl t && t.isEditable()) {
                 return;
@@ -189,9 +363,10 @@ final class MainWindow {
     }
 
     private Region buildSidebar() {
-        Label account = new Label(service.accountEmail());
-        account.getStyleClass().add("account-label");
-        account.setMaxWidth(Double.MAX_VALUE);
+        accountMenu.getStyleClass().add("account-switcher");
+        accountMenu.setMaxWidth(Double.MAX_VALUE);
+        accountMenu.setFocusTraversable(false);
+        rebuildAccountMenu();
 
         Label section = new Label("Folders");
         section.getStyleClass().add("sidebar-section");
@@ -216,7 +391,7 @@ final class MainWindow {
         draftsButton.setFocusTraversable(false);
         draftsButton.setOnAction(e -> showDrafts());
 
-        VBox sidebar = new VBox(account, newMessage, draftsButton, section, folderList);
+        VBox sidebar = new VBox(accountMenu, newMessage, draftsButton, section, folderList);
         sidebar.getStyleClass().add("sidebar");
         sidebar.setPrefWidth(232);
         sidebar.setMinWidth(180);
@@ -337,9 +512,16 @@ final class MainWindow {
         }
         syncing = true;
         status.setText("Syncing…");
+        Accounts.Session syncingFor = current;
         service.sync().whenComplete((report, err) -> Platform.runLater(() -> {
             syncing = false;
-            initialSyncDone = true;
+            Live l = live.get(syncingFor);
+            if (l != null) {
+                l.initialSyncDone = true;
+            }
+            if (syncingFor != current) {
+                return; // switched mailbox meanwhile
+            }
             if (err != null) {
                 status.setText("Offline · " + reason(err));
                 return;
@@ -429,56 +611,85 @@ final class MainWindow {
 
     // ---- live mail -------------------------------------------------------------------
 
-    /** Called by the IDLE watcher, from its own thread, when the inbox changed. */
-    void onLiveChange() {
-        Platform.runLater(this::syncInbox);
+    /** IDLE says a mailbox's inbox changed (any mailbox, from a background thread). */
+    void onLiveChange(Accounts.Session s) {
+        Platform.runLater(() -> syncInbox(s));
     }
 
-    /** Called by the IDLE watcher, from its own thread, when its connection state changes. */
-    void onLiveState(IdleWatcher.State state, String detail) {
+    /** A mailbox's IDLE connection changed state (from a background thread). */
+    void onLiveState(Accounts.Session s, IdleWatcher.State state, String detail) {
         Platform.runLater(() -> {
-            liveLabel.getStyleClass().removeAll("live-on", "live-off");
-            switch (state) {
-                case LIVE -> {
-                    liveLabel.setText("\u25CF Live");
-                    liveLabel.getStyleClass().add("live-on");
-                    retryOutbox(); // (re)connected: send what's waiting
+            Live l = live.get(s);
+            if (l == null) {
+                return; // removed meanwhile
+            }
+            l.state = state;
+            l.detail = detail;
+            if (state == IdleWatcher.State.LIVE) {
+                s.service().retryOutbox(); // (re)connected: send what's waiting
+                if (s == current) {
+                    refreshOutbox();
                 }
-                case POLLING -> liveLabel.setText("Checking every 2 min");
-                case CONNECTING -> liveLabel.setText("Connecting\u2026");
-                case RECONNECTING -> {
-                    liveLabel.setText("Reconnecting \u00b7 " + detail);
-                    liveLabel.getStyleClass().add("live-off");
-                }
-                case STOPPED -> liveLabel.setText("");
+            }
+            if (s == current) {
+                showLive(s);
             }
         });
     }
 
-    /** Syncs just the inbox. Changes that arrive while a sync runs trigger one more sync afterwards. */
-    private void syncInbox() {
-        if (inboxSyncRunning) {
-            inboxSyncAgain = true;
+    private void showLive(Accounts.Session s) {
+        Live l = live.get(s);
+        liveLabel.getStyleClass().removeAll("live-on", "live-off");
+        if (l == null) {
+            liveLabel.setText("");
             return;
         }
-        inboxSyncRunning = true;
-        service.syncFolder("INBOX").whenComplete((result, err) -> Platform.runLater(() -> {
-            inboxSyncRunning = false;
+        switch (l.state) {
+            case LIVE -> {
+                liveLabel.setText("\u25CF Live");
+                liveLabel.getStyleClass().add("live-on");
+            }
+            case POLLING -> liveLabel.setText("Checking every 2 min");
+            case CONNECTING -> liveLabel.setText("Connecting\u2026");
+            case RECONNECTING -> {
+                liveLabel.setText("Reconnecting \u00b7 " + l.detail);
+                liveLabel.getStyleClass().add("live-off");
+            }
+            case STOPPED -> liveLabel.setText("");
+        }
+    }
+
+    /** Syncs one mailbox's inbox. Changes during a sync trigger one more sync afterwards. */
+    private void syncInbox(Accounts.Session s) {
+        Live l = live.get(s);
+        if (l == null) {
+            return;
+        }
+        if (l.inboxSyncRunning) {
+            l.inboxSyncAgain = true;
+            return;
+        }
+        l.inboxSyncRunning = true;
+        s.service().syncFolder("INBOX").whenComplete((result, err) -> Platform.runLater(() -> {
+            l.inboxSyncRunning = false;
             if (err == null && result.error() == null && result.newMessages() > 0) {
-                reloadFolders();
-                if (initialSyncDone) {
-                    announce(result.newMessages());
+                if (s == current) {
+                    reloadFolders();
+                }
+                if (l.initialSyncDone) {
+                    announce(s, result.newMessages());
                 }
             }
-            if (inboxSyncAgain) {
-                inboxSyncAgain = false;
-                syncInbox();
+            if (l.inboxSyncAgain) {
+                l.inboxSyncAgain = false;
+                syncInbox(s);
             }
         }));
     }
 
-    private void announce(int count) {
-        String text = count == 1 ? "1 new message" : count + " new messages";
+    private void announce(Accounts.Session s, int count) {
+        String text = (count == 1 ? "1 new message" : count + " new messages")
+                + (accounts.sessions().size() > 1 ? " for " + s.mailbox().email() : "");
         showToast(text);
         boolean focused = overlay.getScene() != null && overlay.getScene().getWindow() != null
                 && overlay.getScene().getWindow().isFocused();

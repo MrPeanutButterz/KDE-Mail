@@ -43,6 +43,22 @@ public final class MessageCache {
         }
     }
 
+    /** Removes every downloaded message of these folders (when a mailbox is removed). */
+    public void deleteFolders(java.util.List<Long> folderIds) throws IOException {
+        for (long id : folderIds) {
+            Path dir = root.resolve(String.valueOf(id));
+            if (!Files.isDirectory(dir)) {
+                continue;
+            }
+            try (java.util.stream.Stream<Path> files = Files.list(dir)) {
+                for (Path f : (Iterable<Path>) files::iterator) {
+                    Files.deleteIfExists(f);
+                }
+            }
+            Files.deleteIfExists(dir);
+        }
+    }
+
     private Path file(FolderState folder, long uid) {
         return root.resolve(String.valueOf(folder.id())).resolve(folder.uidValidity() + "-" + uid + ".eml");
     }

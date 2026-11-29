@@ -469,3 +469,30 @@
     -fx-background-color: -kd-hover;
     -fx-text-fill: -kd-text;
 }
+
+/* ---- mailboxes ------------------------------------------------------------- */
+
+.account-switcher {
+    -fx-background-color: transparent;
+    -fx-background-radius: 6;
+    -fx-border-width: 0;
+    -fx-padding: 4 8 12 8;
+    -fx-font-weight: bold;
+    -fx-text-fill: -kd-text;
+    -fx-alignment: center-left;
+    -fx-cursor: hand;
+}
+
+.account-switcher:hover,
+.account-switcher:showing {
+    -fx-background-color: -kd-hover;
+}
+
+.account-switcher > .label {
+    -fx-text-fill: -kd-text;
+}
+
+.mailbox-dialog .text-field,
+.mailbox-dialog .password-field {
+    -fx-font-size: 13px;
+}

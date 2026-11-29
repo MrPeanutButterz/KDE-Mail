@@ -55,7 +55,7 @@ final class ReaderPane {
             "vbs", "vbe", "js", "jse", "wsf", "wsh", "ps1", "jar", "sh", "command",
             "app", "dmg", "pkg", "iso", "docm", "xlsm", "pptm");
 
-    private final MailService service;
+    private MailService service;
     private final HostServices host;
 
     private final Label empty = new Label("Select a message");
@@ -152,6 +152,12 @@ final class ReaderPane {
         show(replyButton, !drafts);
         show(replyAllButton, !drafts);
         show(forwardButton, !drafts);
+    }
+
+    /** Another mailbox was picked: read from its service from now on. */
+    void setService(MailService service) {
+        this.service = service;
+        clear();
     }
 
     /** The open message once it has loaded, else null. */

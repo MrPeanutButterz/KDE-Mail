@@ -1,5 +1,6 @@
 package com.kdemail.store;
 
+import com.kdemail.config.Mailbox;
 import com.kdemail.mail.Draft;
 import com.kdemail.mail.MessageHeader;
 import com.kdemail.mail.ParsedMessage;
@@ -87,6 +88,17 @@ public final class MailRepository implements AutoCloseable {
                         attempts      INT NOT NULL DEFAULT 1,
                         last_error    VARCHAR,
                         created_at    TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+                    )""");
+            st.execute("""
+                    CREATE TABLE IF NOT EXISTS mailbox (
+                        email        VARCHAR(320) PRIMARY KEY,
+                        display_name VARCHAR(200),
+                        username     VARCHAR(320) NOT NULL,
+                        imap_host    VARCHAR(255) NOT NULL,
+                        imap_port    INT NOT NULL,
+                        smtp_host    VARCHAR(255) NOT NULL,
+                        smtp_port    INT NOT NULL,
+                        added_at     TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
                     )""");
             st.execute("""
                     CREATE TABLE IF NOT EXISTS draft (
@@ -261,6 +273,81 @@ public final class MailRepository implements AutoCloseable {
             ps.setString(1, accountEmail);
             ps.setString(2, address.toLowerCase(java.util.Locale.ROOT));
             ps.executeUpdate();
+        }
+    }
+
+    // ---- mailboxes --------------------------------------------------------------------------
+
+    /** In the order they were added. */
+    public synchronized List<Mailbox> mailboxes() throws SQLException {
+        try (Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("""
+                     SELECT email, display_name, username, imap_host, imap_port, smtp_host, smtp_port
+                     FROM mailbox ORDER BY added_at, email""")) {
+            List<Mailbox> out = new ArrayList<>();
+            while (rs.next()) {
+                out.add(new Mailbox(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
+                        rs.getInt(5), rs.getString(6), rs.getInt(7)));
+            }
+            return out;
+        }
+    }
+
+    /** Adds the mailbox, or updates it when the address is already there. */
+    public synchronized void saveMailbox(Mailbox m) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("""
+                MERGE INTO mailbox (email, display_name, username, imap_host, imap_port, smtp_host, smtp_port)
+                KEY (email) VALUES (?, ?, ?, ?, ?, ?, ?)""")) {
+            ps.setString(1, m.email());
+            ps.setString(2, m.displayName());
+            ps.setString(3, m.username());
+            ps.setString(4, m.imapHost());
+            ps.setInt(5, m.imapPort());
+            ps.setString(6, m.smtpHost());
+            ps.setInt(7, m.smtpPort());
+            ps.executeUpdate();
+        }
+    }
+
+    /**
+     * Removes a mailbox and everything cached for it here (folders, messages, drafts,
+     * outbox, trusted senders). Nothing on the server is touched.
+     */
+    public synchronized void deleteMailbox(String email) throws SQLException {
+        boolean autoCommit = conn.getAutoCommit();
+        conn.setAutoCommit(false);
+        try {
+            for (String sql : List.of(
+                    "DELETE FROM folder WHERE account_email = ?", // messages go with it (ON DELETE CASCADE)
+                    "DELETE FROM draft WHERE account_email = ?",
+                    "DELETE FROM outbox WHERE account_email = ?",
+                    "DELETE FROM trusted_sender WHERE account_email = ?",
+                    "DELETE FROM mailbox WHERE email = ?")) {
+                try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                    ps.setString(1, email);
+                    ps.executeUpdate();
+                }
+            }
+            conn.commit();
+        } catch (SQLException e) {
+            conn.rollback();
+            throw e;
+        } finally {
+            conn.setAutoCommit(autoCommit);
+        }
+    }
+
+    /** Folder ids of a mailbox, so its downloaded .eml files can be removed too. */
+    public synchronized List<Long> folderIds(String accountEmail) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("SELECT id FROM folder WHERE account_email = ?")) {
+            ps.setString(1, accountEmail);
+            try (ResultSet rs = ps.executeQuery()) {
+                List<Long> out = new ArrayList<>();
+                while (rs.next()) {
+                    out.add(rs.getLong(1));
+                }
+                return out;
+            }
         }
     }
 

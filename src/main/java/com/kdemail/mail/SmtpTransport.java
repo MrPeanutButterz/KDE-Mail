@@ -26,8 +26,52 @@ public final class SmtpTransport implements MailTransport {
 
     @Override
     public void send(byte[] raw) throws SendException {
+        Session session = session();
+        Transport transport = null;
+        try {
+            // Parsed from the bytes as they are: sendMessage doesn't call saveChanges(),
+            // so the Message-ID stays the one stored in Sent and the Outbox.
+            MimeMessage message = new MimeMessage(session, new ByteArrayInputStream(raw));
+            transport = connect(session);
+            transport.sendMessage(message, message.getAllRecipients());
+        } catch (AuthenticationFailedException e) {
+            throw new SendException("The SMTP server refused the login. Check the password.", true, e);
+        } catch (SendFailedException e) {
+            throw new SendException("The server didn't accept the recipients: " + e.getMessage(), false, e);
+        } catch (MessagingException e) {
+            throw new SendException("Couldn't reach the SMTP server: " + e.getMessage(), true, e);
+        } finally {
+            closeQuietly(transport);
+        }
+    }
+
+    /** Logs in and out without sending anything, to check the settings when adding a mailbox. */
+    public void checkLogin() throws SendException {
+        Transport transport = null;
+        try {
+            transport = connect(session());
+        } catch (AuthenticationFailedException e) {
+            throw new SendException("The SMTP server refused the login. Check the password.", false, e);
+        } catch (MessagingException e) {
+            throw new SendException("Couldn't reach " + account.smtpHost() + ": " + e.getMessage(), true, e);
+        } finally {
+            closeQuietly(transport);
+        }
+    }
+
+    private Transport connect(Session session) throws MessagingException {
+        Transport transport = session.getTransport(protocol());
+        transport.connect(account.smtpHost(), account.smtpPort(), account.username(), new String(account.password()));
+        return transport;
+    }
+
+    private String protocol() {
+        return account.smtpPort() == 465 ? "smtps" : "smtp";
+    }
+
+    private Session session() throws SendException {
         if (account.smtpHost() == null || account.smtpHost().isBlank()) {
-            throw new SendException("No SMTP server set: add smtp.host to account.properties.", false, null);
+            throw new SendException("No SMTP server set for " + account.email() + ".", false, null);
         }
         boolean smtps = account.smtpPort() == 465;
         String protocol = smtps ? "smtps" : "smtp";
@@ -46,29 +90,15 @@ public final class SmtpTransport implements MailTransport {
             props.put(prefix + "starttls.required", "true");
         }
 
-        Session session = Session.getInstance(props);
-        Transport transport = null;
-        try {
-            // Parsed from the bytes as they are: sendMessage doesn't call saveChanges(),
-            // so the Message-ID stays the one stored in Sent and the Outbox.
-            MimeMessage message = new MimeMessage(session, new ByteArrayInputStream(raw));
-            transport = session.getTransport(protocol);
-            transport.connect(account.smtpHost(), account.smtpPort(), account.username(),
-                    new String(account.password()));
-            transport.sendMessage(message, message.getAllRecipients());
-        } catch (AuthenticationFailedException e) {
-            throw new SendException("The SMTP server refused the login. Check the password.", true, e);
-        } catch (SendFailedException e) {
-            throw new SendException("The server didn't accept the recipients: " + e.getMessage(), false, e);
-        } catch (MessagingException e) {
-            throw new SendException("Couldn't reach the SMTP server: " + e.getMessage(), true, e);
-        } finally {
-            if (transport != null) {
-                try {
-                    transport.close();
-                } catch (MessagingException ignored) {
-                    // already sent or already failed
-                }
+        return Session.getInstance(props);
+    }
+
+    private static void closeQuietly(Transport transport) {
+        if (transport != null) {
+            try {
+                transport.close();
+            } catch (MessagingException ignored) {
+                // already sent or already failed
             }
         }
     }
