@@ -49,6 +49,12 @@ final class Overlay {
         return layer.isVisible();
     }
 
+    /** True while the card on screen carries this style class. */
+    boolean isShowing(String styleClass) {
+        return isOpen() && !layer.getChildren().isEmpty()
+                && layer.getChildren().get(0).getStyleClass().contains(styleClass);
+    }
+
     /**
      * Shows a card.
      *
