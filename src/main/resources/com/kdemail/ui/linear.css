@@ -366,6 +366,32 @@
     -fx-cursor: hand;
 }
 
+.reader-action.icon-button {
+    -fx-padding: 0;
+    -fx-alignment: center;
+}
+
+.reader-icon {
+    -fx-fill: transparent;
+    -fx-stroke: -kd-text-2;
+    -fx-stroke-line-cap: butt;
+    -fx-stroke-line-join: miter;
+}
+
+.reader-action:hover .reader-icon {
+    -fx-stroke: -kd-text;
+}
+
+.reader-icon.on {
+    -fx-fill: -kd-pending;
+    -fx-stroke: -kd-pending;
+}
+
+.reader-action:hover .reader-icon.on {
+    -fx-fill: -kd-pending;
+    -fx-stroke: -kd-pending;
+}
+
 .reader-action:hover {
     -fx-background-color: -kd-hover;
     -fx-text-fill: -kd-text;

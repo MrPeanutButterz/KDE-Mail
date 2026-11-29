@@ -12,7 +12,10 @@ import javafx.application.Platform;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
+import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.Label;
+import javafx.scene.control.Tooltip;
+import javafx.scene.shape.SVGPath;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -76,11 +79,16 @@ final class ReaderPane {
     private final Button replyAllButton = new Button("Reply all");
     private final Button forwardButton = new Button("Forward");
     private final Button editDraftButton = new Button("Edit draft");
-    private final Button archiveButton = new Button("Archive");
-    private final Button trashButton = new Button("Delete");
-    private final Button readButton = new Button("Mark unread");
-    private final Button starButton = new Button("Star");
-    private final Button moveButton = new Button("Move\u2026");
+    private final SVGPath archiveIcon = Icons.path(Icons.ARCHIVE);
+    private final SVGPath trashIcon = Icons.path(Icons.TRASH);
+    private final SVGPath readIcon = Icons.path(Icons.MAIL);
+    private final SVGPath starIcon = Icons.path(Icons.STAR);
+    private final SVGPath moveIcon = Icons.path(Icons.MOVE);
+    private final Button archiveButton = iconButton(archiveIcon, "Archive", "Archive  (E)");
+    private final Button trashButton = iconButton(trashIcon, "Delete", "Delete  (# or Delete)");
+    private final Button readButton = iconButton(readIcon, "Mark unread", "Mark unread  (U)");
+    private final Button starButton = iconButton(starIcon, "Star", "Star  (S)");
+    private final Button moveButton = iconButton(moveIcon, "Move", "Move to folder  (V)");
     private final Region actionsSpacer = new Region();
     private final HBox actions = new HBox(6, replyButton, replyAllButton, forwardButton, editDraftButton,
             actionsSpacer, archiveButton, trashButton, readButton, starButton, moveButton);
@@ -128,17 +136,16 @@ final class ReaderPane {
         editDraftButton.getStyleClass().add("accent");
         setDraftMode(false);
         HBox.setHgrow(actionsSpacer, Priority.ALWAYS);
-        archiveButton.setTooltip(new javafx.scene.control.Tooltip("Archive  (E)"));
-        trashButton.setTooltip(new javafx.scene.control.Tooltip("Delete  (# or Delete)"));
-        readButton.setTooltip(new javafx.scene.control.Tooltip("Read / unread  (U)"));
-        starButton.setTooltip(new javafx.scene.control.Tooltip("Star  (S)"));
-        moveButton.setTooltip(new javafx.scene.control.Tooltip("Move to folder  (V)"));
         for (Button b : new Button[]{replyButton, replyAllButton, forwardButton, editDraftButton,
                 archiveButton, trashButton, readButton, starButton, moveButton}) {
             b.getStyleClass().add("reader-action");
             b.setFocusTraversable(false);
         }
+        actions.setAlignment(Pos.CENTER_LEFT);
         actions.getStyleClass().add("reader-actions");
+        // Icon buttons take the text buttons' border box; the glyph matches the label height.
+        replyButton.heightProperty().addListener((obs, old, height) -> Platform.runLater(this::matchIconButtons));
+        replyButton.fontProperty().addListener((obs, old, font) -> Platform.runLater(this::matchIconButtons));
         content = new VBox(actions, subject, from, to, auth, attachments, imagesBanner, web);
         content.getStyleClass().add("reader");
         empty.getStyleClass().add("reader-empty");
@@ -170,10 +177,20 @@ final class ReaderPane {
         moveButton.setOnAction(e -> move.run());
     }
 
-    /** Keeps the button labels in step with the open message (also after U or S). */
+    /** Keeps the icons in step with the open message (also after U or S). */
     void updateState(boolean seen, boolean flagged) {
-        readButton.setText(seen ? "Mark unread" : "Mark read");
-        starButton.setText(flagged ? "Unstar" : "Star");
+        Icons.show(readIcon, seen ? Icons.MAIL : Icons.MAIL_OPEN);
+        readButton.setAccessibleText(seen ? "Mark unread" : "Mark read");
+        tip(readButton, seen ? "Mark unread  (U)" : "Mark read  (U)");
+        starButton.setAccessibleText(flagged ? "Unstar" : "Star");
+        tip(starButton, flagged ? "Unstar  (S)" : "Star  (S)");
+        if (flagged) {
+            if (!starIcon.getStyleClass().contains("on")) {
+                starIcon.getStyleClass().add("on");
+            }
+        } else {
+            starIcon.getStyleClass().remove("on");
+        }
     }
 
     void setDraftMode(boolean drafts) {
@@ -397,6 +414,45 @@ final class ReaderPane {
 
     private Window window() {
         return root.getScene() == null ? null : root.getScene().getWindow();
+    }
+
+    /**
+     * Makes each icon button's border the same height (and, being square, width) as Reply.
+     * The drawing itself is only as tall as that label's text.
+     */
+    private void matchIconButtons() {
+        double border = replyButton.getHeight();
+        if (border <= 1) {
+            return;
+        }
+        double textHeight = replyButton.getFont().getSize();
+        javafx.scene.Node label = replyButton.lookup(".text");
+        if (label != null && label.getLayoutBounds().getHeight() > 1) {
+            textHeight = label.getLayoutBounds().getHeight();
+        }
+        for (Button button : new Button[]{archiveButton, trashButton, readButton, starButton, moveButton}) {
+            button.setMinSize(border, border);
+            button.setPrefSize(border, border);
+            button.setMaxSize(border, border);
+        }
+        for (SVGPath icon : new SVGPath[]{archiveIcon, trashIcon, readIcon, starIcon, moveIcon}) {
+            Icons.fitTo(icon, textHeight);
+        }
+    }
+
+    /** A square toolbar button: icon only, name for assistive tech, shortcut in the tooltip. */
+    private static Button iconButton(SVGPath icon, String name, String tooltip) {
+        Button button = new Button();
+        button.setGraphic(Icons.box(icon));
+        button.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+        button.setAccessibleText(name);
+        button.getStyleClass().add("icon-button");
+        tip(button, tooltip);
+        return button;
+    }
+
+    private static void tip(Button button, String text) {
+        button.setTooltip(new Tooltip(text));
     }
 
     private static void show(Node n, boolean visible) {
