@@ -4,6 +4,8 @@ A desktop email client in Java for **TransIP mail**. It talks straight to TransI
 
 **Stack:** Java 21 · Angus Mail (IMAP/SMTP) · H2 (embedded) · JavaFX 21 + AtlantaFX (UI) · jsoup (HTML sanitising)
 
+The app lives in `apps/kde-mail`. This file is the documentation; build scripts are in `infra`.
+
 ## Status
 
 Milestones 1–8 of the spec (installers still to come): IMAP sync, H2 cache, a Linear-style desktop window, live mail, safe HTML, sending, several TransIP mailboxes with passwords in the OS keychain, and search and organising.
@@ -71,6 +73,8 @@ Everything happens in the main window, Linear-style: writing a message opens on 
 
 ## Run it
 
+From `apps/kde-mail`:
+
 ```bash
 mvn test
 mvn javafx:run
@@ -94,7 +98,7 @@ The cache lives at `~/.kdemail/mail.mv.db`. Deleting it is safe; the next run ju
 ## Layout
 
 ```
-src/main/java/com/kdemail/
+apps/kde-mail/src/main/java/com/kdemail/
   config/   Mailbox            a saved TransIP mailbox (no password)
             PasswordStore      passwords in the OS keychain (java-keyring)
             AccountConfig      everything needed to connect
@@ -113,7 +117,7 @@ src/main/java/com/kdemail/
             HtmlSanitizer      jsoup allow-list, image blocking, CSP page
             Replies            Reply / Reply all / Forward drafts
   ui/       MailApp            JavaFX app; MainWindow, ReaderPane, ComposeView, DraftsList, SettingsPage, MailboxForm, Overlay, MovePalette, FolderCell, MessageCell, DesktopNotifier
-src/main/resources/com/kdemail/ui/linear.css   the Linear-style theme
+apps/kde-mail/src/main/resources/com/kdemail/ui/linear.css   the Linear-style theme
   Launcher.java                desktop entry point
   Main.java                    console run: sync, then print the newest inbox messages
 ```
