@@ -4,7 +4,9 @@ import com.kdemail.app.Accounts;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.PasswordField;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
 import javafx.scene.input.KeyCode;
@@ -16,10 +18,12 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 /**
  * Settings, as a page inside the main window (like Linear): mailboxes (add, rename, new
- * password, remove), light or dark, and the keyboard shortcuts.
+ * password, remove), light or dark, AI (Claude) and the keyboard shortcuts.
  */
 final class SettingsPage {
 
@@ -36,6 +40,19 @@ final class SettingsPage {
         boolean dark();
 
         void back();
+
+        boolean aiEnabled();
+
+        void setAiEnabled(boolean enabled);
+
+        boolean hasAiKey();
+
+        void saveAiKey(String key);
+
+        void removeAiKey();
+
+        /** A tiny request to see whether the key works. */
+        CompletableFuture<Void> checkAi();
     }
 
     private static final String[][] SHORTCUTS = {
@@ -51,6 +68,7 @@ final class SettingsPage {
             {"F5", "Sync"},
             {"Ctrl+1 … 9", "Switch mailbox"},
             {"Ctrl+Shift+L", "Light / dark"},
+            {"Ctrl+K", "Command menu"},
             {"Ctrl+Enter", "Send (while writing)"},
             {"Esc", "Back to the list (while reading), keep draft (while writing)"},
     };
@@ -65,6 +83,11 @@ final class SettingsPage {
     private final Button back = new Button("Back to mail");
     private final Button themeButton = new Button();
     private final Label error = new Label();
+    private final CheckBox aiOn = new CheckBox("Use AI in KDE Mail");
+    private final PasswordField aiKey = new PasswordField();
+    private final Button aiSave = new Button("Save key");
+    private final Button aiRemove = new Button("Remove key");
+    private final Label aiStatus = new Label();
     private boolean mustAdd;
 
     SettingsPage(Accounts accounts, Overlay overlay, Callbacks callbacks) {
@@ -96,6 +119,8 @@ final class SettingsPage {
         });
         VBox appearance = section("Appearance", null, themeButton);
 
+        VBox aiSection = buildAi();
+
         GridPane keys = new GridPane();
         keys.setHgap(24);
         keys.setVgap(6);
@@ -108,7 +133,7 @@ final class SettingsPage {
         }
         VBox shortcuts = section("Keyboard shortcuts", "Cmd instead of Ctrl on macOS.", keys);
 
-        VBox page = new VBox(28, header, mailboxes, appearance, shortcuts);
+        VBox page = new VBox(28, header, mailboxes, appearance, aiSection, shortcuts);
         page.getStyleClass().add("settings-page");
         page.setMaxWidth(720);
         HBox center = new HBox(page);
@@ -140,11 +165,77 @@ final class SettingsPage {
         back.setManaged(!mustAdd);
         error.setText("");
         updateThemeButton();
+        updateAi();
         reload();
         formArea.getChildren().clear();
         if (startAdding || mustAdd) {
             showAddForm();
         }
+    }
+
+    private VBox buildAi() {
+        aiOn.setOnAction(e -> {
+            callbacks.setAiEnabled(aiOn.isSelected());
+            updateAi();
+        });
+        aiKey.setPromptText("Claude API key (sk-ant-…)");
+        aiKey.getStyleClass().add("compose-field");
+        HBox.setHgrow(aiKey, Priority.ALWAYS);
+        aiKey.setOnAction(e -> saveAiKey());
+        aiSave.getStyleClass().add("compose-secondary");
+        aiSave.setOnAction(e -> saveAiKey());
+        aiRemove.getStyleClass().addAll("compose-secondary", "danger-text");
+        aiRemove.setOnAction(e -> overlay.confirm("Remove the API key?",
+                "Summaries and suggestions stop working until you add a key again.", "Remove", true, () -> {
+                    callbacks.removeAiKey();
+                    aiStatus.getStyleClass().removeAll("ai-ok", "compose-error");
+                    updateAi();
+                }));
+        HBox keyRow = new HBox(8, aiKey, aiSave, aiRemove);
+        keyRow.setAlignment(Pos.CENTER_LEFT);
+        aiStatus.setWrapText(true);
+        aiStatus.getStyleClass().add("reader-meta");
+        Label where = new Label("Create a key at console.anthropic.com → API keys. It's kept in your computer's keychain.");
+        where.getStyleClass().add("reader-meta");
+        where.setWrapText(true);
+        return section("AI",
+                "Summarize a message or get three reply suggestions with Claude. Only the message you ask about "
+                        + "is sent to Anthropic, as plain text without attachments or images, and only when you "
+                        + "press Summarize or Suggest replies. Nothing is sent or changed by the AI on its own.",
+                aiOn, keyRow, aiStatus, where);
+    }
+
+    private void updateAi() {
+        boolean on = callbacks.aiEnabled();
+        aiOn.setSelected(on);
+        boolean hasKey = callbacks.hasAiKey();
+        aiRemove.setDisable(!hasKey);
+        if (!aiStatus.getStyleClass().contains("ai-ok") && !aiStatus.getStyleClass().contains("compose-error")) {
+            aiStatus.setText(hasKey ? "A key is saved." : "No key yet.");
+        }
+    }
+
+    private void saveAiKey() {
+        String key = aiKey.getText().strip();
+        if (key.isEmpty()) {
+            return;
+        }
+        callbacks.saveAiKey(key);
+        aiKey.clear();
+        aiStatus.getStyleClass().removeAll("ai-ok", "compose-error");
+        aiStatus.setText("Key saved. Checking it with Claude…");
+        updateAi();
+        callbacks.checkAi().whenComplete((ok, err) -> javafx.application.Platform.runLater(() -> {
+            aiStatus.getStyleClass().removeAll("ai-ok", "compose-error");
+            if (err == null) {
+                aiStatus.setText("✓ The key works.");
+                aiStatus.getStyleClass().add("ai-ok");
+            } else {
+                Throwable t = err instanceof CompletionException && err.getCause() != null ? err.getCause() : err;
+                aiStatus.setText(String.valueOf(t.getMessage()));
+                aiStatus.getStyleClass().add("compose-error");
+            }
+        }));
     }
 
     private void updateThemeButton() {

@@ -105,8 +105,15 @@ final class ReaderPane {
     private final Button moveButton = iconButton(moveIcon, "Move", "Move to folder  (V)");
     private final Button backButton = new Button("Back");
     private final Region actionsSpacer = new Region();
+    private final Button summarizeButton = new Button("Summarize");
+    private final Button suggestButton = new Button("Suggest replies");
+    /** Where the AI's summary or suggestions appear, between the subject and the message. */
+    private final VBox aiSlot = new VBox();
+    private AiPanel ai;
+    private boolean aiEnabled;
+    private boolean draftMode;
     private final HBox actions = new HBox(6, backButton, replyButton, replyAllButton, forwardButton, editDraftButton,
-            actionsSpacer, archiveButton, trashButton, readButton, starButton, moveButton);
+            summarizeButton, suggestButton, actionsSpacer, archiveButton, trashButton, readButton, starButton, moveButton);
     private ParsedMessage parsed;
     private String currentPage = "";
     private boolean dark;
@@ -219,7 +226,7 @@ final class ReaderPane {
         setDraftMode(false);
         HBox.setHgrow(actionsSpacer, Priority.ALWAYS);
         for (Button b : new Button[]{backButton, replyButton, replyAllButton, forwardButton, editDraftButton,
-                archiveButton, trashButton, readButton, starButton, moveButton}) {
+                summarizeButton, suggestButton, archiveButton, trashButton, readButton, starButton, moveButton}) {
             b.getStyleClass().add("reader-action");
             b.setFocusTraversable(false);
         }
@@ -230,7 +237,14 @@ final class ReaderPane {
         // Icon buttons take the text buttons' border box; the glyph matches the label height.
         replyButton.heightProperty().addListener((obs, old, height) -> Platform.runLater(this::matchIconButtons));
         replyButton.fontProperty().addListener((obs, old, font) -> Platform.runLater(this::matchIconButtons));
-        content = new VBox(actions, subject, detail);
+        summarizeButton.getStyleClass().add("ai-action");
+        suggestButton.getStyleClass().add("ai-action");
+        tip(summarizeButton, "Summarize this message with Claude");
+        tip(suggestButton, "Suggest three short replies with Claude");
+        summarizeButton.setOnAction(e -> summarize());
+        suggestButton.setOnAction(e -> suggestReplies());
+        showAiButtons();
+        content = new VBox(actions, subject, aiSlot, detail);
         content.getStyleClass().add("reader");
         empty.getStyleClass().add("reader-empty");
         root = new StackPane(empty, content);
@@ -287,7 +301,51 @@ final class ReaderPane {
         }
     }
 
+    // ---- AI -----------------------------------------------------------------------------
+
+    /** The panel that shows summaries and suggestions; the reader only says when and for what. */
+    void setAi(AiPanel panel) {
+        ai = panel;
+        aiSlot.getChildren().setAll(panel.node());
+    }
+
+    /** Shows or hides Summarize and Suggest replies (Settings → AI). */
+    void setAiEnabled(boolean enabled) {
+        aiEnabled = enabled;
+        showAiButtons();
+        if (!enabled) {
+            resetAi();
+        }
+    }
+
+    /** Summarizes the open message, once it has loaded. */
+    void summarize() {
+        if (ai != null && parsed != null) {
+            ai.summarize(parsed);
+        }
+    }
+
+    /** Suggests replies to the open message, once it has loaded. */
+    void suggestReplies() {
+        if (ai != null && parsed != null) {
+            ai.suggestReplies(parsed);
+        }
+    }
+
+    private void resetAi() {
+        if (ai != null) {
+            ai.reset();
+        }
+    }
+
+    private void showAiButtons() {
+        show(summarizeButton, aiEnabled);
+        show(suggestButton, aiEnabled && !draftMode);
+    }
+
     void setDraftMode(boolean drafts) {
+        draftMode = drafts;
+        showAiButtons();
         show(editDraftButton, drafts);
         show(replyButton, !drafts);
         show(replyAllButton, !drafts);
@@ -306,6 +364,7 @@ final class ReaderPane {
     }
 
     void clear() {
+        resetAi();
         current = null;
         parsed = null;
         threadGeneration++;
@@ -318,6 +377,7 @@ final class ReaderPane {
     void show(FolderState folder, CachedMessage m) {
         // Another message of the conversation on screen opens in its own place; nothing moves.
         boolean inThread = inThread(folder.id(), m.uid());
+        resetAi();
         current = m;
         parsed = null;
         openFolderId = folder.id();
@@ -397,7 +457,7 @@ final class ReaderPane {
             cards.put(key(message), card(message));
         }
         content.getChildren().remove(detail);
-        content.getChildren().setAll(actions, subject, threadScroll);
+        content.getChildren().setAll(actions, subject, aiSlot, threadScroll);
         show(threadScroll, true);
         if (!content.getStyleClass().contains("threaded")) {
             content.getStyleClass().add("threaded");
@@ -550,7 +610,7 @@ final class ReaderPane {
         snippets.clear();
         threadBox.getChildren().clear();
         show(threadScroll, false);
-        content.getChildren().setAll(actions, subject, detail);
+        content.getChildren().setAll(actions, subject, aiSlot, detail);
         content.getStyleClass().remove("threaded");
         detail.getStyleClass().remove("thread-open");
         show(openHead, false);
