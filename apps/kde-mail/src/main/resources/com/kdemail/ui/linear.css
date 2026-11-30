@@ -790,3 +790,57 @@
     -fx-font-size: 11px;
     -fx-padding: 2 4 0 4;
 }
+
+/* ---- AI (Claude) ---------------------------------------------------------------- */
+
+.reader-action.ai-action {
+    -fx-text-fill: -kd-accent;
+}
+
+.ai-panel {
+    -fx-background-color: -kd-accent-soft;
+    -fx-background-radius: 10;
+    -fx-border-color: derive(-kd-accent, 60%);
+    -fx-border-radius: 10;
+    -fx-padding: 10 14 12 14;
+}
+
+.root.dark .ai-panel {
+    -fx-background-color: derive(-kd-card, 12%);
+    -fx-border-color: -kd-border;
+}
+
+.ai-title {
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -kd-accent;
+}
+
+.ai-text {
+    -fx-font-size: 13px;
+    -fx-text-fill: -kd-text;
+    -fx-line-spacing: 2;
+}
+
+.ai-note {
+    -fx-font-size: 11px;
+    -fx-text-fill: -kd-text-3;
+}
+
+.ai-suggestion {
+    -fx-background-color: -kd-card;
+    -fx-background-radius: 14;
+    -fx-border-color: -kd-border;
+    -fx-border-radius: 14;
+    -fx-padding: 5 12;
+    -fx-text-fill: -kd-text;
+    -fx-cursor: hand;
+}
+
+.ai-suggestion:hover {
+    -fx-border-color: -kd-accent;
+}
+
+.ai-ok {
+    -fx-text-fill: -kd-ok;
+}

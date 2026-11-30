@@ -3,7 +3,9 @@ package com.kdemail.ui;
 import com.kdemail.app.DateGroups;
 import com.kdemail.app.FolderOrder;
 import com.kdemail.app.Accounts;
+import com.kdemail.app.MailAi;
 import com.kdemail.app.MailService;
+import com.kdemail.ai.ClaudeClient;
 import com.kdemail.app.Replies;
 import com.kdemail.app.Settings;
 import com.kdemail.mail.Draft;
@@ -131,6 +133,10 @@ final class MainWindow {
     private final PauseTransition toastTimer = new PauseTransition(Duration.seconds(4));
     private final DesktopNotifier notifier = new DesktopNotifier();
 
+    /** Keychain entry for the Claude API key (next to the mailbox passwords). */
+    private static final String AI_KEY = "claude-api-key";
+    private final MailAi ai;
+
     MainWindow(Accounts accounts, Accounts.Session first, HostServices host, Settings settings) {
         this.accounts = accounts;
         this.current = first;
@@ -140,6 +146,10 @@ final class MainWindow {
             live.put(s, new Live());
         }
         this.reader = new ReaderPane(service, host, sheet);
+        this.ai = new MailAi(new ClaudeClient(() -> {
+            char[] key = accounts.passwords().get(AI_KEY);
+            return key == null ? null : new String(key);
+        }));
         this.draftsList = new DraftsList(sheet, this::openDraft, this::refreshDrafts);
         this.settingsPage = new SettingsPage(accounts, sheet, new SettingsPage.Callbacks() {
             @Override
@@ -171,7 +181,41 @@ final class MainWindow {
             public void back() {
                 showMail();
             }
+
+            @Override
+            public boolean aiEnabled() {
+                return MainWindow.this.aiEnabled();
+            }
+
+            @Override
+            public void setAiEnabled(boolean enabled) {
+                settings.set("ai.enabled", String.valueOf(enabled));
+                reader.setAiEnabled(enabled);
+            }
+
+            @Override
+            public boolean hasAiKey() {
+                return accounts.passwords().get(AI_KEY) != null;
+            }
+
+            @Override
+            public void saveAiKey(String key) {
+                accounts.passwords().put(AI_KEY, key.toCharArray());
+            }
+
+            @Override
+            public void removeAiKey() {
+                accounts.passwords().delete(AI_KEY);
+            }
+
+            @Override
+            public java.util.concurrent.CompletableFuture<Void> checkAi() {
+                return ai.check();
+            }
         });
+        reader.setAi(new AiPanel(ai, () -> current == null ? "" : current.mailbox().displayName(),
+                this::replyWith, () -> showSettings(false)));
+        reader.setAiEnabled(aiEnabled());
         reader.setBack(this::showMessageList);
         reader.setThreadOpener(this::openThreadMessage);
         reader.setActions(() -> reply(false), () -> reply(true), this::forward, this::editServerDraft);
@@ -511,6 +555,12 @@ final class MainWindow {
                     "flag favourite", this::toggleStar));
             commands.add(new CommandMenu.Command("Message", "Move to folder…", "V", "file", this::moveTo));
             commands.add(new CommandMenu.Command("Message", "Back to the list", "Esc", "close", this::showMessageList));
+            if (aiEnabled()) {
+                commands.add(new CommandMenu.Command("AI", "Summarize this message", null,
+                        "claude ai tldr summary samenvatten", reader::summarize));
+                commands.add(new CommandMenu.Command("AI", "Suggest replies", null,
+                        "claude ai answer antwoord voorstellen", reader::suggestReplies));
+            }
         }
 
         commands.add(new CommandMenu.Command("Mail", "New message", "C", "compose write email",
@@ -1242,6 +1292,21 @@ final class MainWindow {
         }
     }
 
+    /** Reply to the open message with text from an AI suggestion above the quote. */
+    private void replyWith(String text) {
+        ParsedMessage m = reader.loaded();
+        if (m == null) {
+            return;
+        }
+        Draft d = Replies.reply(m, service.accountEmail(), false);
+        compose(new Draft(d.to(), d.cc(), d.subject(), text + d.body(), d.attachments(), d.inReplyTo(),
+                d.references()));
+    }
+
+    private boolean aiEnabled() {
+        return Boolean.parseBoolean(settings.get("ai.enabled", "false"));
+    }
+
     private void forward() {
         ParsedMessage m = reader.loaded();
         if (m != null) {
@@ -1380,6 +1445,7 @@ final class MainWindow {
             p.commit().run();
         }
         notifier.close();
+        ai.close();
     }
 
     private void moveSelection(int delta) {

@@ -108,7 +108,7 @@ public final class Replies {
     }
 
     /** The message as plain text: its text part, or its HTML reduced to text. */
-    static String plainText(ParsedMessage m) {
+    public static String plainText(ParsedMessage m) {
         if (m.text() != null && !m.text().isBlank()) {
             return m.text().replace("\r\n", "\n");
         }
